@@ -117,6 +117,8 @@ public final class MaterialGramSettings {
     private static final String KEY_MATERIAL_INPUT = "material_input";
     private static final String KEY_MATERIAL_VOICE = "material_voice";
     private static final String KEY_APP_COLOR = "app_color";
+    private static final String KEY_HIDE_FAB = "hide_fab";
+    private static final String KEY_HIDE_STORIES = "hide_stories";
     private static final String KEY_SCREENSHOT_MODE = "screenshot_mode";
     private static volatile int cachedAvatarShape = -1;
 
@@ -163,6 +165,40 @@ public final class MaterialGramSettings {
         final SharedPreferences p = prefs();
         if (p != null) {
             p.edit().putBoolean(KEY_SCREENSHOT_MODE, enabled).apply();
+        }
+    }
+
+    private static volatile boolean restartNeeded;
+
+    public static boolean isRestartNeeded() {
+        return restartNeeded;
+    }
+
+    public static void setRestartNeeded(boolean value) {
+        restartNeeded = value;
+    }
+
+    public static boolean isHideFloatingButton() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_HIDE_FAB, false);
+    }
+
+    public static void setHideFloatingButton(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_HIDE_FAB, value).apply();
+        }
+    }
+
+    public static boolean isHideStories() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_HIDE_STORIES, false);
+    }
+
+    public static void setHideStories(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_HIDE_STORIES, value).apply();
         }
     }
 
@@ -816,6 +852,109 @@ public class MaterialGramWaveView extends View {
 }
 """)
 
+    # "Restart needed" banner with a button that restarts the app.
+    write_text(ui_root / "MaterialGramRestart.java", """package org.telegram.ui;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+
+import org.telegram.messenger.ApplicationLoader;
+
+public final class MaterialGramRestart {
+    private MaterialGramRestart() {
+    }
+
+    /** Relaunches the app: schedules the launch intent a moment later and ends this process. */
+    public static void restart() {
+        final Context context = ApplicationLoader.applicationContext;
+        try {
+            final Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                final PendingIntent pending = PendingIntent.getActivity(
+                        context, 7011, intent, PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                final AlarmManager alarm = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+                alarm.set(AlarmManager.RTC, System.currentTimeMillis() + 250, pending);
+            }
+        } catch (Throwable ignore) {
+        }
+        android.os.Process.killProcess(android.os.Process.myPid());
+        System.exit(0);
+    }
+}
+""")
+
+    write_text(ui_root / "MaterialGramRestartCell.java", """package org.telegram.ui;
+
+import static org.telegram.messenger.AndroidUtilities.dp;
+
+import android.content.Context;
+import android.view.Gravity;
+import android.util.TypedValue;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.LayoutHelper;
+
+public class MaterialGramRestartCell extends FrameLayout {
+    public interface Listener {
+        void onRestart();
+    }
+
+    private final TextView textView;
+    private final TextView button;
+
+    public MaterialGramRestartCell(Context context) {
+        super(context);
+
+        textView = new TextView(context);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        textView.setText(LocaleController.getString(R.string.MaterialGramRestartText));
+        addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 20, 16, 20, 0));
+
+        button = new TextView(context);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        button.setTypeface(AndroidUtilities.bold());
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(24), 0, dp(24), 0);
+        button.setText(LocaleController.getString(R.string.MaterialGramRestartButton));
+        addView(button, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 40, Gravity.BOTTOM | Gravity.LEFT, 20, 0, 0, 14));
+        updateColors();
+    }
+
+    public void setListener(Listener listener) {
+        button.setOnClickListener(v -> {
+            if (listener != null) {
+                listener.onRestart();
+            }
+        });
+    }
+
+    public void updateColors() {
+        textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        button.setTextColor(0xFFFFFFFF);
+        button.setBackground(Theme.createRoundRectDrawable(dp(20), Theme.getColor(Theme.key_featuredStickers_addButton)));
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(118), MeasureSpec.EXACTLY));
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateColors();
+    }
+}
+""")
+
     # Horizontal shape picker row.
     write_text(ui_root / "MaterialGramShapePickerCell.java", """package org.telegram.ui;
 
@@ -1028,6 +1167,12 @@ public class MaterialGramCategoryCell extends FrameLayout {
     private final Paint dividerPaint = new Paint();
     private boolean divider;
     private boolean chevron;
+    private boolean toggleMode;
+    private boolean checked;
+    private float switchProgress;
+    private android.animation.ValueAnimator switchAnimator;
+    private final Paint switchPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final android.graphics.RectF switchRect = new android.graphics.RectF();
 
     public MaterialGramCategoryCell(Context context) {
         super(context);
@@ -1049,7 +1194,27 @@ public class MaterialGramCategoryCell extends FrameLayout {
 
     public void set(String title, String value, int iconRes, int shape, boolean chevron, boolean divider) {
         titleView.setText(title);
-        valueView.setText(value == null ? "" : value);
+        final boolean hasValue = value != null && !value.isEmpty();
+        valueView.setText(hasValue ? value : "");
+        final FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) titleView.getLayoutParams();
+        final FrameLayout.LayoutParams valueParams = (FrameLayout.LayoutParams) valueView.getLayoutParams();
+        final int rightMargin = toggleMode ? dp(84) : dp(50);
+        if (hasValue) {
+            titleParams.gravity = Gravity.LEFT | Gravity.TOP;
+            titleParams.topMargin = dp(11);
+            titleParams.rightMargin = rightMargin;
+            valueParams.gravity = Gravity.LEFT | Gravity.TOP;
+            valueParams.leftMargin = dp(78);
+            valueParams.topMargin = dp(36);
+            valueParams.rightMargin = rightMargin;
+            valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        } else {
+            titleParams.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
+            titleParams.topMargin = 0;
+            titleParams.rightMargin = rightMargin;
+        }
+        titleView.setLayoutParams(titleParams);
+        valueView.setLayoutParams(valueParams);
         this.divider = divider;
         this.chevron = chevron;
         badge.set(iconRes, shape);
@@ -1057,9 +1222,34 @@ public class MaterialGramCategoryCell extends FrameLayout {
         invalidate();
     }
 
+    /** A row with a shaped icon, a title, a subtitle and our own Material 3 style switch. */
+    public void setToggle(String title, String subtitle, int iconRes, int shape, boolean checked, boolean divider) {
+        toggleMode = true;
+        set(title, subtitle, iconRes, shape, false, divider);
+        if (switchAnimator != null) {
+            switchAnimator.cancel();
+        }
+        final float target = checked ? 1f : 0f;
+        if (this.checked != checked && isAttachedToWindow()) {
+            switchAnimator = android.animation.ValueAnimator.ofFloat(switchProgress, target);
+            switchAnimator.setDuration(220);
+            switchAnimator.addUpdateListener(a -> {
+                switchProgress = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            switchAnimator.start();
+        } else {
+            switchProgress = target;
+        }
+        this.checked = checked;
+        invalidate();
+    }
+
     public void updateColors() {
         titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        valueView.setTextColor(Theme.getColor(Theme.key_featuredStickers_addButton));
+        valueView.setTextColor(toggleMode
+                ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2)
+                : Theme.getColor(Theme.key_featuredStickers_addButton));
         dividerPaint.setColor(Theme.getColor(Theme.key_divider));
         badge.invalidate();
     }
@@ -1079,6 +1269,30 @@ public class MaterialGramCategoryCell extends FrameLayout {
     protected void onDraw(Canvas canvas) {
         if (divider) {
             canvas.drawRect(dp(78), getHeight() - 1, getWidth(), getHeight(), dividerPaint);
+        }
+        if (toggleMode) {
+            final float p = switchProgress;
+            final int accent = Theme.getColor(Theme.key_featuredStickers_addButton);
+            final int gray = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2);
+            final float right = getWidth() - dp(20);
+            final float left = right - dp(52);
+            final float cy = getHeight() / 2f;
+            switchRect.set(left, cy - dp(16), right, cy + dp(16));
+            switchPaint.setStyle(Paint.Style.FILL);
+            switchPaint.setColor(ColorUtils.blendARGB(ColorUtils.setAlphaComponent(gray, 40), accent, p));
+            canvas.drawRoundRect(switchRect, dp(16), dp(16), switchPaint);
+            if (p < 1f) {
+                switchPaint.setStyle(Paint.Style.STROKE);
+                switchPaint.setStrokeWidth(dp(2));
+                switchPaint.setColor(ColorUtils.setAlphaComponent(gray, (int) (255 * (1f - p))));
+                switchRect.inset(dp(1), dp(1));
+                canvas.drawRoundRect(switchRect, dp(15), dp(15), switchPaint);
+                switchPaint.setStyle(Paint.Style.FILL);
+            }
+            final float thumbRadius = dp(8) + dp(4) * p;
+            final float thumbX = left + dp(16) + (right - left - dp(32)) * p;
+            switchPaint.setColor(ColorUtils.blendARGB(gray, 0xFFFFFFFF, p));
+            canvas.drawCircle(thumbX, cy, thumbRadius, switchPaint);
         }
         if (chevron) {
             final float cx = getWidth() - dp(26);
@@ -1150,7 +1364,6 @@ import android.widget.TextView;
 import androidx.core.content.ContextCompat;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.LayoutHelper;
@@ -1174,7 +1387,12 @@ public class MaterialGramHubHeaderCell extends FrameLayout {
 
         versionView = new TextView(context);
         versionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        versionView.setText(BuildConfig.VERSION_NAME);
+        String version = "";
+        try {
+            version = context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName;
+        } catch (Exception ignore) {
+        }
+        versionView.setText(version == null ? "" : version);
         addView(versionView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 166, 0, 0));
         updateColors();
     }
@@ -1253,6 +1471,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     public static final int PAGE_APPEARANCE = 1;
     public static final int PAGE_CHATS = 2;
     public static final int PAGE_PRIVACY = 3;
+    public static final int PAGE_CHATLIST = 4;
 
     private static final int TYPE_HEADER = 0;
     private static final int TYPE_TOGGLE = 1;
@@ -1261,6 +1480,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     private static final int TYPE_COLORS = 4;
     private static final int TYPE_CATEGORY = 5;
     private static final int TYPE_HUB = 6;
+    private static final int TYPE_RESTART = 7;
 
     // Row ids. To add a setting: add an id, put it into a page in updateRows(), handle it in the adapter.
     private static final int ROW_HUB = 1;
@@ -1270,6 +1490,11 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     private static final int ROW_CAT_PRIVACY = 5;
     private static final int ROW_LINKS_HEADER = 6;
     private static final int ROW_LINK_SOURCE = 7;
+    private static final int ROW_CAT_CHATLIST = 8;
+    private static final int ROW_HIDE_FAB = 40;
+    private static final int ROW_HIDE_STORIES = 41;
+    private static final int ROW_CHATLIST_INFO = 42;
+    private static final int ROW_RESTART = 50;
     private static final int ROW_NAV_HEADER = 10;
     private static final int ROW_NAV_TOGGLE = 11;
     private static final int ROW_NAV_INFO = 12;
@@ -1301,6 +1526,9 @@ public class MaterialGramSettingsActivity extends BaseFragment {
 
     private void updateRows() {
         rows.clear();
+        if (MaterialGramSettings.isRestartNeeded()) {
+            rows.add(ROW_RESTART);
+        }
         if (page == PAGE_APPEARANCE) {
             rows.add(ROW_NAV_HEADER);
             rows.add(ROW_NAV_TOGGLE);
@@ -1318,10 +1546,14 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         } else if (page == PAGE_PRIVACY) {
             rows.add(ROW_PRIVACY_TOGGLE);
             rows.add(ROW_PRIVACY_INFO);
+        } else if (page == PAGE_CHATLIST) {
+            rows.add(ROW_HIDE_FAB);
+            rows.add(ROW_HIDE_STORIES);
+            rows.add(ROW_CHATLIST_INFO);
         } else {
-            rows.add(ROW_HUB);
             rows.add(ROW_CATEGORIES_HEADER);
             rows.add(ROW_CAT_APPEARANCE);
+            rows.add(ROW_CAT_CHATLIST);
             rows.add(ROW_CAT_CHATS);
             rows.add(ROW_CAT_PRIVACY);
             rows.add(ROW_LINKS_HEADER);
@@ -1336,6 +1568,8 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             return LocaleController.getString(R.string.MaterialGramCatChats);
         } else if (page == PAGE_PRIVACY) {
             return LocaleController.getString(R.string.MaterialGramCatPrivacy);
+        } else if (page == PAGE_CHATLIST) {
+            return LocaleController.getString(R.string.MaterialGramCatChatList);
         }
         return LocaleController.getString(R.string.MaterialGramSettings);
     }
@@ -1386,12 +1620,14 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         final int id = rows.get(position);
         if (id == ROW_CAT_APPEARANCE) {
             presentFragment(new MaterialGramSettingsActivity(PAGE_APPEARANCE));
+        } else if (id == ROW_CAT_CHATLIST) {
+            presentFragment(new MaterialGramSettingsActivity(PAGE_CHATLIST));
         } else if (id == ROW_CAT_CHATS) {
             presentFragment(new MaterialGramSettingsActivity(PAGE_CHATS));
         } else if (id == ROW_CAT_PRIVACY) {
             presentFragment(new MaterialGramSettingsActivity(PAGE_PRIVACY));
         } else if (id == ROW_LINK_SOURCE) {
-            Browser.openUrl(getParentActivity(), "https://github.com/v0idty/MaterialGram");
+            Browser.openUrl(getParentActivity(), "https://t.me/MaterialGramm");
         } else if (id == ROW_NAV_TOGGLE) {
             MaterialGramSettings.setBottomNavigationEnabled(!MaterialGramSettings.isBottomNavigationEnabled());
             adapter.notifyItemChanged(position);
@@ -1402,9 +1638,31 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         } else if (id == ROW_VOICE_TOGGLE) {
             MaterialGramSettings.setMaterialVoiceEnabled(!MaterialGramSettings.isMaterialVoiceEnabled());
             adapter.notifyItemChanged(position);
+        } else if (id == ROW_HIDE_FAB) {
+            MaterialGramSettings.setHideFloatingButton(!MaterialGramSettings.isHideFloatingButton());
+            needsRestart(position);
+        } else if (id == ROW_HIDE_STORIES) {
+            MaterialGramSettings.setHideStories(!MaterialGramSettings.isHideStories());
+            needsRestart(position);
         } else if (id == ROW_PRIVACY_TOGGLE) {
             MaterialGramSettings.setScreenshotModeEnabled(!MaterialGramSettings.isScreenshotModeEnabled());
             adapter.notifyItemChanged(position);
+            NotificationCenter.getInstance(currentAccount).postNotificationName(
+                    NotificationCenter.updateInterfaces,
+                    MessagesController.UPDATE_MASK_NAME | MessagesController.UPDATE_MASK_PHONE);
+        }
+    }
+
+    /** Updates the toggle at position and shows the restart banner at the top if it was not there yet. */
+    private void needsRestart(int position) {
+        final boolean had = rows.contains(ROW_RESTART);
+        MaterialGramSettings.setRestartNeeded(true);
+        updateRows();
+        if (had) {
+            adapter.notifyItemChanged(position);
+        } else {
+            adapter.notifyItemInserted(0);
+            adapter.notifyItemChanged(position + 1);
         }
     }
 
@@ -1450,7 +1708,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             }
             final int id = rows.get(position);
             return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
-                    || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
+                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_CAT_CHATLIST || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
         }
 
         @NonNull
@@ -1460,7 +1718,11 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             if (viewType == TYPE_HEADER) {
                 view = new HeaderCell(context);
             } else if (viewType == TYPE_TOGGLE) {
-                view = new TextCheckCell(context);
+                view = new MaterialGramCategoryCell(context);
+            } else if (viewType == TYPE_RESTART) {
+                final MaterialGramRestartCell cell = new MaterialGramRestartCell(context);
+                cell.setListener(MaterialGramRestart::restart);
+                view = cell;
             } else if (viewType == TYPE_HUB) {
                 view = new MaterialGramHubHeaderCell(context);
             } else if (viewType == TYPE_CATEGORY) {
@@ -1483,8 +1745,15 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             return new RecyclerListView.Holder(view);
         }
 
-        private void toggle(RecyclerView.ViewHolder holder, int title, boolean checked) {
-            ((TextCheckCell) holder.itemView).setTextAndCheck(LocaleController.getString(title), checked, false);
+        private boolean isToggleRow(int id) {
+            return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
+                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES;
+        }
+
+        private void toggle(RecyclerView.ViewHolder holder, int position, int title, int subtitle, int icon, int shape, boolean checked) {
+            final boolean divider = position + 1 < rows.size() && isToggleRow(rows.get(position + 1));
+            ((MaterialGramCategoryCell) holder.itemView).setToggle(
+                    LocaleController.getString(title), LocaleController.getString(subtitle), icon, shape, checked, divider);
         }
 
         private void header(RecyclerView.ViewHolder holder, int text) {
@@ -1504,10 +1773,16 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_NAV_HEADER: header(holder, R.string.MaterialGramNavigationHeader); break;
                 case ROW_AVATAR_HEADER: header(holder, R.string.MaterialGramAvatarsHeader); break;
                 case ROW_COLOR_HEADER: header(holder, R.string.MaterialGramColorHeader); break;
-                case ROW_NAV_TOGGLE: toggle(holder, R.string.MaterialGramNavigationEnabled, MaterialGramSettings.isBottomNavigationEnabled()); break;
-                case ROW_INPUT_TOGGLE: toggle(holder, R.string.MaterialGramInputButtons, MaterialGramSettings.isMaterialInputEnabled()); break;
-                case ROW_VOICE_TOGGLE: toggle(holder, R.string.MaterialGramVoiceStyle, MaterialGramSettings.isMaterialVoiceEnabled()); break;
-                case ROW_PRIVACY_TOGGLE: toggle(holder, R.string.MaterialGramPrivacyToggle, MaterialGramSettings.isScreenshotModeEnabled()); break;
+                case ROW_NAV_TOGGLE: toggle(holder, position, R.string.MaterialGramNavigationEnabled, R.string.MaterialGramNavSub, R.drawable.mg_icon_appearance, MaterialGramShapes.COOKIE, MaterialGramSettings.isBottomNavigationEnabled()); break;
+                case ROW_INPUT_TOGGLE: toggle(holder, position, R.string.MaterialGramInputButtons, R.string.MaterialGramInputSub, R.drawable.mg_icon_chats, MaterialGramShapes.CLOVER, MaterialGramSettings.isMaterialInputEnabled()); break;
+                case ROW_VOICE_TOGGLE: toggle(holder, position, R.string.MaterialGramVoiceStyle, R.string.MaterialGramVoiceSub, R.drawable.mg_icon_chats, MaterialGramShapes.SUN, MaterialGramSettings.isMaterialVoiceEnabled()); break;
+                case ROW_PRIVACY_TOGGLE: toggle(holder, position, R.string.MaterialGramPrivacyToggle, R.string.MaterialGramPrivacySub, R.drawable.mg_icon_privacy, MaterialGramShapes.SUN, MaterialGramSettings.isScreenshotModeEnabled()); break;
+                case ROW_HIDE_FAB: toggle(holder, position, R.string.MaterialGramHideFab, R.string.MaterialGramHideFabSub, R.drawable.mg_icon_chats, MaterialGramShapes.CLOVER, MaterialGramSettings.isHideFloatingButton()); break;
+                case ROW_HIDE_STORIES: toggle(holder, position, R.string.MaterialGramHideStories, R.string.MaterialGramHideStoriesSub, R.drawable.mg_icon_main, MaterialGramShapes.COOKIE, MaterialGramSettings.isHideStories()); break;
+                case ROW_CHATLIST_INFO: info(holder, R.string.MaterialGramChatListInfo); break;
+                case ROW_CAT_CHATLIST:
+                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatChatList), null, R.drawable.mg_icon_chats, MaterialGramShapes.BURST, true, true);
+                    break;
                 case ROW_NAV_INFO: info(holder, R.string.MaterialGramNavigationInfo); break;
                 case ROW_AVATAR_INFO: info(holder, R.string.MaterialGramAvatarsInfo); break;
                 case ROW_COLOR_INFO: info(holder, R.string.MaterialGramColorInfo); break;
@@ -1529,7 +1804,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                     ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatPrivacy), null, R.drawable.mg_icon_privacy, MaterialGramShapes.SUN, true, false);
                     break;
                 case ROW_LINK_SOURCE:
-                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramSourceCode), "GitHub", R.drawable.mg_icon_source, MaterialGramShapes.COOKIE, false, false);
+                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramChannel), "@MaterialGramm", R.drawable.mg_icon_main, MaterialGramShapes.COOKIE, true, false);
                     break;
                 default:
                     break;
@@ -1541,6 +1816,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             final int id = rows.get(position);
             switch (id) {
                 case ROW_HUB: return TYPE_HUB;
+                case ROW_RESTART: return TYPE_RESTART;
                 case ROW_CATEGORIES_HEADER:
                 case ROW_LINKS_HEADER:
                 case ROW_NAV_HEADER:
@@ -1551,9 +1827,12 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_INPUT_TOGGLE:
                 case ROW_VOICE_TOGGLE:
                 case ROW_PRIVACY_TOGGLE:
+                case ROW_HIDE_FAB:
+                case ROW_HIDE_STORIES:
                     return TYPE_TOGGLE;
                 case ROW_AVATAR_SHAPES: return TYPE_SHAPES;
                 case ROW_COLOR_PICKER: return TYPE_COLORS;
+                case ROW_CAT_CHATLIST:
                 case ROW_CAT_APPEARANCE:
                 case ROW_CAT_CHATS:
                 case ROW_CAT_PRIVACY:
@@ -1652,6 +1931,8 @@ public interface MainTabsActivityController {
         "    public void selectTab(int position, boolean animated) {\n"
         "        animatorTabsScrollCollapsed.setValue(false, animated);\n"
         "        applyMaterialGramCollapse(false, animated);\n"
+        "        materialGramCollapsedState = false;\n"
+        "        materialGramScrollAccum = 0f;\n"
         "        for (int a = 0; a < tabs.length; a++) {\n",
         "the tab selection recovery"
     )
@@ -1733,6 +2014,8 @@ public interface MainTabsActivityController {
         "            }\n"
         "            animatorTabsScrollCollapsed.setValue(false, false);\n"
         "            applyMaterialGramCollapse(false, false);\n"
+        "            materialGramCollapsedState = false;\n"
+        "            materialGramScrollAccum = 0f;\n"
         "            if (materialGramSearchButton != null) {\n"
         "                materialGramSearchButton.setVisibility(enabled ? View.VISIBLE : View.GONE);\n"
         "            }\n"
@@ -1823,6 +2106,10 @@ public interface MainTabsActivityController {
     /** Collapsed capsule hugs the selected tab; expanded goes back to the full native width. */
     private void animateMaterialGramCapsuleWidth(boolean collapsed, boolean animated) {
         if (tabsView == null || tabsViewWrapper == null) {
+            return;
+        }
+        tabsView.setMaterialGramCollapsed(collapsed);
+        if (true) {
             return;
         }
         final ViewGroup.LayoutParams raw = tabsView.getLayoutParams();
@@ -2031,7 +2318,7 @@ public interface MainTabsActivityController {
                 applyMaterialGramTabs(false, true);
             };
         }
-        tabsView.postDelayed(materialGramPendingStep, 140);
+        tabsView.postDelayed(materialGramPendingStep, 0);
     }
 
     private void applyMaterialGramTabs(boolean collapsed, boolean animated) {
@@ -2112,12 +2399,24 @@ public interface MainTabsActivityController {
         ('MaterialGramAvatarsInfo', 'Форма применяется только на этом устройстве и не видна другим людям.'),
         ('MaterialGramInputHeader', 'Панель ввода'),
         ('MaterialGramInputButtons', 'Панель ввода Material You'),
+        ('MaterialGramCatChatList', 'Список чатов'),
+        ('MaterialGramNavSub', 'Плавающая капсула с кнопкой поиска'),
+        ('MaterialGramInputSub', 'Поле, скрепка и микрофон отдельно'),
+        ('MaterialGramVoiceSub', 'Фигура и волна при записи'),
+        ('MaterialGramPrivacySub', 'Прячет номер и юзернейм на экране'),
+        ('MaterialGramHideFab', 'Скрыть кнопку создания чата'),
+        ('MaterialGramHideFabSub', 'Убирает круглую кнопку в списке чатов'),
+        ('MaterialGramHideStories', 'Скрыть истории'),
+        ('MaterialGramHideStoriesSub', 'Убирает ряд историй над чатами'),
+        ('MaterialGramChatListInfo', 'Эти настройки применяются после перезахода в приложение.'),
+        ('MaterialGramRestartText', 'Чтобы изменения применились, перезайди в приложение.'),
+        ('MaterialGramRestartButton', 'Перезайти'),
         ('MaterialGramCategories', 'Категории'),
         ('MaterialGramLinks', 'Ссылки'),
         ('MaterialGramCatAppearance', 'Внешний вид'),
         ('MaterialGramCatChats', 'Чаты'),
         ('MaterialGramCatPrivacy', 'Приватность'),
-        ('MaterialGramSourceCode', 'Исходный код'),
+        ('MaterialGramChannel', 'Официальный канал'),
         ('MaterialGramPrivacyHeader', 'Приватность'),
         ('MaterialGramPrivacyToggle', 'Режим скриншотов'),
         ('MaterialGramPrivacyInfo', 'Скрывает номер телефона и юзернейм на экранах настроек и профиля. Скрыто только на экране: копирование и ссылки работают как раньше.'),
@@ -2481,6 +2780,12 @@ def patch_materialgram_privacy() -> None:
     )
     settings = replace_once(
         settings,
+        "subtitleView.setText(sb);",
+        "subtitleView.setText(org.telegram.ui.MaterialGramSettings.isScreenshotModeEnabled() ? (CharSequence) \"\" : (CharSequence) sb);",
+        "the SettingsActivity subtitle"
+    )
+    settings = replace_once(
+        settings,
         'sb.append(" • @").append(username);',
         'sb.append(" • @").append(org.telegram.ui.MaterialGramPrivacy.username(username));',
         "the SettingsActivity username"
@@ -2513,6 +2818,99 @@ def patch_materialgram_privacy() -> None:
         fail(f"Could not safely patch the ProfileActivity username rows: found {count}.")
     write_text(profile_path, profile)
     print(f"MaterialGram screenshot mode was applied ({count} username rows).")
+
+
+def patch_materialgram_tabs_layout() -> None:
+    """The capsule wraps the selected tab by itself when collapsed, using the layout's own animation."""
+    layout_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "MainTabsLayout.java"
+    layout = read_text(layout_path)
+    layout = replace_once(
+        layout,
+        "    private int maxWidthPx;\n",
+        "    private int maxWidthPx;\n"
+        "    private boolean materialGramCollapsed;\n"
+        "\n"
+        "    /** Collapsed: no minimum width, so a lone tab keeps its natural size instead of stretching. */\n"
+        "    public void setMaterialGramCollapsed(boolean collapsed) {\n"
+        "        if (materialGramCollapsed != collapsed) {\n"
+        "            materialGramCollapsed = collapsed;\n"
+        "            requestLayout();\n"
+        "        }\n"
+        "    }\n",
+        "the MaterialGram collapsed flag"
+    )
+    layout = replace_once(
+        layout,
+        "        } else if (totalWidth < minTotalWidthForTabs) {",
+        "        } else if (!materialGramCollapsed && totalWidth < minTotalWidthForTabs) {",
+        "the minimum tabs width"
+    )
+    # The capsule width glides to its new size instead of snapping (collapse on scroll, calls tab, etc.).
+    layout = replace_once(
+        layout,
+        "    private boolean materialGramCollapsed;\n",
+        "    private boolean materialGramCollapsed;\n"
+        "    private float materialGramWidth = -1f;\n"
+        "    private int materialGramTargetWidth = -1;\n"
+        "    private android.animation.ValueAnimator materialGramWidthAnimator;\n"
+        "\n"
+        "    private int materialGramAnimatedWidth(int target) {\n"
+        "        if (materialGramWidth < 0f || !isAttachedToWindow()) {\n"
+        "            materialGramWidth = target;\n"
+        "            materialGramTargetWidth = target;\n"
+        "            return target;\n"
+        "        }\n"
+        "        if (target != materialGramTargetWidth) {\n"
+        "            materialGramTargetWidth = target;\n"
+        "            if (materialGramWidthAnimator != null) {\n"
+        "                materialGramWidthAnimator.cancel();\n"
+        "            }\n"
+        "            final android.animation.ValueAnimator animator = android.animation.ValueAnimator.ofFloat(materialGramWidth, target);\n"
+        "            animator.setDuration(300);\n"
+        "            animator.setInterpolator(org.telegram.ui.Components.CubicBezierInterpolator.EASE_OUT_QUINT);\n"
+        "            animator.addUpdateListener(a -> {\n"
+        "                materialGramWidth = (float) a.getAnimatedValue();\n"
+        "                requestLayout();\n"
+        "            });\n"
+        "            materialGramWidthAnimator = animator;\n"
+        "            animator.start();\n"
+        "        }\n"
+        "        return Math.round(materialGramWidth);\n"
+        "    }\n",
+        "the MaterialGram animated width"
+    )
+    layout = replace_once(
+        layout,
+        "        setMeasuredDimension(l + getPaddingLeft() + getPaddingRight(), height);",
+        "        setMeasuredDimension(materialGramAnimatedWidth(l + getPaddingLeft() + getPaddingRight()), height);",
+        "the tabs measured width"
+    )
+    write_text(layout_path, layout)
+    print("MaterialGram tabs layout was patched.")
+
+
+def patch_materialgram_chatlist() -> None:
+    """Chat list options: hide the compose button and the stories row."""
+    dialogs_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "DialogsActivity.java"
+    dialogs = read_text(dialogs_path)
+    dialogs = replace_once(
+        dialogs,
+        "        final boolean isVisible = !(onlySelect && initialDialogsType != 10",
+        "        final boolean isVisible = !org.telegram.ui.MaterialGramSettings.isHideFloatingButton() && !(onlySelect && initialDialogsType != 10",
+        "the floating button visibility"
+    )
+    dialogs = replace_once(
+        dialogs,
+        "        boolean onlySelfStories = !isArchive() && getStoriesController().hasOnlySelfStories();\n"
+        "        boolean newVisibility;\n"
+        "        if (communityId != 0) {\n",
+        "        boolean onlySelfStories = !org.telegram.ui.MaterialGramSettings.isHideStories() && !isArchive() && getStoriesController().hasOnlySelfStories();\n"
+        "        boolean newVisibility;\n"
+        "        if (communityId != 0 || org.telegram.ui.MaterialGramSettings.isHideStories()) {\n",
+        "the stories row visibility"
+    )
+    write_text(dialogs_path, dialogs)
+    print("MaterialGram chat list options were applied.")
 
 
 def main() -> None:
@@ -2655,6 +3053,8 @@ def main() -> None:
     patch_materialgram_split_input()
     patch_materialgram_voice()
     patch_materialgram_privacy()
+    patch_materialgram_tabs_layout()
+    patch_materialgram_chatlist()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
