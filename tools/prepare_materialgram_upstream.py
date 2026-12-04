@@ -119,6 +119,13 @@ public final class MaterialGramSettings {
     private static final String KEY_APP_COLOR = "app_color";
     private static final String KEY_HIDE_FAB = "hide_fab";
     private static final String KEY_HIDE_STORIES = "hide_stories";
+    private static final String KEY_HIDE_SENDAS = "hide_sendas";
+    private static final String KEY_FULL_NUMBERS = "full_numbers";
+    private static final String KEY_MINI_AVATARS = "mini_avatars";
+    private static final String KEY_SECONDS_TIME = "seconds_time";
+    private static final String KEY_NO_NOTIF_DELAY = "no_notif_delay";
+    private static final String KEY_NO_TAIL = "no_tail";
+    private static final String KEY_HIDE_SHARE = "hide_share";
     private static final String KEY_SCREENSHOT_MODE = "screenshot_mode";
     private static volatile int cachedAvatarShape = -1;
 
@@ -187,6 +194,90 @@ public final class MaterialGramSettings {
         final SharedPreferences p = prefs();
         if (p != null) {
             p.edit().putBoolean(KEY_HIDE_FAB, value).apply();
+        }
+    }
+
+    public static boolean isMiniAvatars() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_MINI_AVATARS, false);
+    }
+
+    public static void setMiniAvatars(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_MINI_AVATARS, value).apply();
+        }
+    }
+
+    public static boolean isFullNumbers() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_FULL_NUMBERS, false);
+    }
+
+    public static void setFullNumbers(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_FULL_NUMBERS, value).apply();
+        }
+    }
+
+    public static boolean isSecondsTime() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_SECONDS_TIME, false);
+    }
+
+    public static void setSecondsTime(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_SECONDS_TIME, value).apply();
+        }
+    }
+
+    public static boolean isNoNotificationDelay() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_NO_NOTIF_DELAY, false);
+    }
+
+    public static void setNoNotificationDelay(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_NO_NOTIF_DELAY, value).apply();
+        }
+    }
+
+    public static boolean isNoTail() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_NO_TAIL, false);
+    }
+
+    public static void setNoTail(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_NO_TAIL, value).apply();
+        }
+    }
+
+    public static boolean isHideShare() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_HIDE_SHARE, false);
+    }
+
+    public static void setHideShare(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_HIDE_SHARE, value).apply();
+        }
+    }
+
+    public static boolean isHideSendAs() {
+        final SharedPreferences p = prefs();
+        return p != null && p.getBoolean(KEY_HIDE_SENDAS, false);
+    }
+
+    public static void setHideSendAs(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            p.edit().putBoolean(KEY_HIDE_SENDAS, value).apply();
         }
     }
 
@@ -1472,6 +1563,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     public static final int PAGE_CHATS = 2;
     public static final int PAGE_PRIVACY = 3;
     public static final int PAGE_CHATLIST = 4;
+    public static final int PAGE_MAIN = 5;
 
     private static final int TYPE_HEADER = 0;
     private static final int TYPE_TOGGLE = 1;
@@ -1491,9 +1583,18 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     private static final int ROW_LINKS_HEADER = 6;
     private static final int ROW_LINK_SOURCE = 7;
     private static final int ROW_CAT_CHATLIST = 8;
+    private static final int ROW_CAT_MAIN = 9;
+    private static final int ROW_NO_TAIL = 61;
+    private static final int ROW_HIDE_SHARE = 62;
+    private static final int ROW_FULL_NUMBERS = 70;
+    private static final int ROW_SECONDS_TIME = 71;
+    private static final int ROW_NO_NOTIF_DELAY = 72;
+    private static final int ROW_MAIN_INFO = 73;
     private static final int ROW_HIDE_FAB = 40;
     private static final int ROW_HIDE_STORIES = 41;
     private static final int ROW_CHATLIST_INFO = 42;
+    private static final int ROW_MINI_AVATARS = 43;
+    private static final int ROW_HIDE_SENDAS = 60;
     private static final int ROW_RESTART = 50;
     private static final int ROW_NAV_HEADER = 10;
     private static final int ROW_NAV_TOGGLE = 11;
@@ -1542,17 +1643,27 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         } else if (page == PAGE_CHATS) {
             rows.add(ROW_INPUT_TOGGLE);
             rows.add(ROW_VOICE_TOGGLE);
+            rows.add(ROW_HIDE_SENDAS);
+            rows.add(ROW_NO_TAIL);
+            rows.add(ROW_HIDE_SHARE);
             rows.add(ROW_INPUT_INFO);
         } else if (page == PAGE_PRIVACY) {
             rows.add(ROW_PRIVACY_TOGGLE);
             rows.add(ROW_PRIVACY_INFO);
+        } else if (page == PAGE_MAIN) {
+            rows.add(ROW_FULL_NUMBERS);
+            rows.add(ROW_SECONDS_TIME);
+            rows.add(ROW_NO_NOTIF_DELAY);
+            rows.add(ROW_MAIN_INFO);
         } else if (page == PAGE_CHATLIST) {
             rows.add(ROW_HIDE_FAB);
             rows.add(ROW_HIDE_STORIES);
+            rows.add(ROW_MINI_AVATARS);
             rows.add(ROW_CHATLIST_INFO);
         } else {
             rows.add(ROW_CATEGORIES_HEADER);
             rows.add(ROW_CAT_APPEARANCE);
+            rows.add(ROW_CAT_MAIN);
             rows.add(ROW_CAT_CHATLIST);
             rows.add(ROW_CAT_CHATS);
             rows.add(ROW_CAT_PRIVACY);
@@ -1570,6 +1681,8 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             return LocaleController.getString(R.string.MaterialGramCatPrivacy);
         } else if (page == PAGE_CHATLIST) {
             return LocaleController.getString(R.string.MaterialGramCatChatList);
+        } else if (page == PAGE_MAIN) {
+            return LocaleController.getString(R.string.MaterialGramCatMain);
         }
         return LocaleController.getString(R.string.MaterialGramSettings);
     }
@@ -1620,6 +1733,8 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         final int id = rows.get(position);
         if (id == ROW_CAT_APPEARANCE) {
             presentFragment(new MaterialGramSettingsActivity(PAGE_APPEARANCE));
+        } else if (id == ROW_CAT_MAIN) {
+            presentFragment(new MaterialGramSettingsActivity(PAGE_MAIN));
         } else if (id == ROW_CAT_CHATLIST) {
             presentFragment(new MaterialGramSettingsActivity(PAGE_CHATLIST));
         } else if (id == ROW_CAT_CHATS) {
@@ -1638,8 +1753,29 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         } else if (id == ROW_VOICE_TOGGLE) {
             MaterialGramSettings.setMaterialVoiceEnabled(!MaterialGramSettings.isMaterialVoiceEnabled());
             adapter.notifyItemChanged(position);
+        } else if (id == ROW_FULL_NUMBERS) {
+            MaterialGramSettings.setFullNumbers(!MaterialGramSettings.isFullNumbers());
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_SECONDS_TIME) {
+            MaterialGramSettings.setSecondsTime(!MaterialGramSettings.isSecondsTime());
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_NO_NOTIF_DELAY) {
+            MaterialGramSettings.setNoNotificationDelay(!MaterialGramSettings.isNoNotificationDelay());
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_NO_TAIL) {
+            MaterialGramSettings.setNoTail(!MaterialGramSettings.isNoTail());
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_HIDE_SHARE) {
+            MaterialGramSettings.setHideShare(!MaterialGramSettings.isHideShare());
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_HIDE_SENDAS) {
+            MaterialGramSettings.setHideSendAs(!MaterialGramSettings.isHideSendAs());
+            adapter.notifyItemChanged(position);
         } else if (id == ROW_HIDE_FAB) {
             MaterialGramSettings.setHideFloatingButton(!MaterialGramSettings.isHideFloatingButton());
+            needsRestart(position);
+        } else if (id == ROW_MINI_AVATARS) {
+            MaterialGramSettings.setMiniAvatars(!MaterialGramSettings.isMiniAvatars());
             needsRestart(position);
         } else if (id == ROW_HIDE_STORIES) {
             MaterialGramSettings.setHideStories(!MaterialGramSettings.isHideStories());
@@ -1708,7 +1844,8 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             }
             final int id = rows.get(position);
             return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
-                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_CAT_CHATLIST || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
+                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_MINI_AVATARS || id == ROW_HIDE_SENDAS || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE
+                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN || id == ROW_CAT_CHATLIST || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
         }
 
         @NonNull
@@ -1747,7 +1884,9 @@ public class MaterialGramSettingsActivity extends BaseFragment {
 
         private boolean isToggleRow(int id) {
             return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
-                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES;
+                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_MINI_AVATARS || id == ROW_HIDE_SENDAS
+                    || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE
+                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;
         }
 
         private void toggle(RecyclerView.ViewHolder holder, int position, int title, int subtitle, int icon, int shape, boolean checked) {
@@ -1778,6 +1917,17 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_VOICE_TOGGLE: toggle(holder, position, R.string.MaterialGramVoiceStyle, R.string.MaterialGramVoiceSub, R.drawable.mg_icon_chats, MaterialGramShapes.SUN, MaterialGramSettings.isMaterialVoiceEnabled()); break;
                 case ROW_PRIVACY_TOGGLE: toggle(holder, position, R.string.MaterialGramPrivacyToggle, R.string.MaterialGramPrivacySub, R.drawable.mg_icon_privacy, MaterialGramShapes.SUN, MaterialGramSettings.isScreenshotModeEnabled()); break;
                 case ROW_HIDE_FAB: toggle(holder, position, R.string.MaterialGramHideFab, R.string.MaterialGramHideFabSub, R.drawable.mg_icon_chats, MaterialGramShapes.CLOVER, MaterialGramSettings.isHideFloatingButton()); break;
+                case ROW_FULL_NUMBERS: toggle(holder, position, R.string.MaterialGramFullNumbers, R.string.MaterialGramFullNumbersSub, R.drawable.mg_icon_source, MaterialGramShapes.CLOVER, MaterialGramSettings.isFullNumbers()); break;
+                case ROW_SECONDS_TIME: toggle(holder, position, R.string.MaterialGramSecondsTime, R.string.MaterialGramSecondsTimeSub, R.drawable.mg_icon_source, MaterialGramShapes.COOKIE, MaterialGramSettings.isSecondsTime()); break;
+                case ROW_NO_NOTIF_DELAY: toggle(holder, position, R.string.MaterialGramNoNotifDelay, R.string.MaterialGramNoNotifDelaySub, R.drawable.mg_icon_source, MaterialGramShapes.SUN, MaterialGramSettings.isNoNotificationDelay()); break;
+                case ROW_NO_TAIL: toggle(holder, position, R.string.MaterialGramNoTail, R.string.MaterialGramNoTailSub, R.drawable.mg_icon_chats, MaterialGramShapes.CLOVER, MaterialGramSettings.isNoTail()); break;
+                case ROW_HIDE_SHARE: toggle(holder, position, R.string.MaterialGramHideShare, R.string.MaterialGramHideShareSub, R.drawable.mg_icon_chats, MaterialGramShapes.BURST, MaterialGramSettings.isHideShare()); break;
+                case ROW_MAIN_INFO: info(holder, R.string.MaterialGramMainInfo); break;
+                case ROW_CAT_MAIN:
+                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatMain), null, R.drawable.mg_icon_source, MaterialGramShapes.CLOVER, true, true);
+                    break;
+                case ROW_HIDE_SENDAS: toggle(holder, position, R.string.MaterialGramHideSendAs, R.string.MaterialGramHideSendAsSub, R.drawable.mg_icon_chats, MaterialGramShapes.SUN, MaterialGramSettings.isHideSendAs()); break;
+                case ROW_MINI_AVATARS: toggle(holder, position, R.string.MaterialGramMiniAvatars, R.string.MaterialGramMiniAvatarsSub, R.drawable.mg_icon_chats, MaterialGramShapes.COOKIE, MaterialGramSettings.isMiniAvatars()); break;
                 case ROW_HIDE_STORIES: toggle(holder, position, R.string.MaterialGramHideStories, R.string.MaterialGramHideStoriesSub, R.drawable.mg_icon_main, MaterialGramShapes.COOKIE, MaterialGramSettings.isHideStories()); break;
                 case ROW_CHATLIST_INFO: info(holder, R.string.MaterialGramChatListInfo); break;
                 case ROW_CAT_CHATLIST:
@@ -1829,9 +1979,17 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_PRIVACY_TOGGLE:
                 case ROW_HIDE_FAB:
                 case ROW_HIDE_STORIES:
+                case ROW_MINI_AVATARS:
+                case ROW_HIDE_SENDAS:
+                case ROW_NO_TAIL:
+                case ROW_HIDE_SHARE:
+                case ROW_FULL_NUMBERS:
+                case ROW_SECONDS_TIME:
+                case ROW_NO_NOTIF_DELAY:
                     return TYPE_TOGGLE;
                 case ROW_AVATAR_SHAPES: return TYPE_SHAPES;
                 case ROW_COLOR_PICKER: return TYPE_COLORS;
+                case ROW_CAT_MAIN:
                 case ROW_CAT_CHATLIST:
                 case ROW_CAT_APPEARANCE:
                 case ROW_CAT_CHATS:
@@ -2406,6 +2564,22 @@ public interface MainTabsActivityController {
         ('MaterialGramPrivacySub', 'Прячет номер и юзернейм на экране'),
         ('MaterialGramHideFab', 'Скрыть кнопку создания чата'),
         ('MaterialGramHideFabSub', 'Убирает круглую кнопку в списке чатов'),
+        ('MaterialGramCatMain', 'Основные'),
+        ('MaterialGramFullNumbers', 'Полные числа'),
+        ('MaterialGramFullNumbersSub', '1 234 вместо 1,2K'),
+        ('MaterialGramSecondsTime', 'Время с секундами'),
+        ('MaterialGramSecondsTimeSub', '12:34:56 вместо 12:34'),
+        ('MaterialGramNoNotifDelay', 'Уведомления без задержки'),
+        ('MaterialGramNoNotifDelaySub', 'Убирает паузу перед показом уведомлений'),
+        ('MaterialGramMainInfo', 'Числа и время обновятся при следующем открытии экрана. Уведомления без задержки включаются сразу.'),
+        ('MaterialGramNoTail', 'Сообщения без хвоста'),
+        ('MaterialGramNoTailSub', 'Пузыри без выступа у отправителя'),
+        ('MaterialGramHideShare', 'Скрыть кнопку «Поделиться»'),
+        ('MaterialGramHideShareSub', 'Убирает боковую кнопку пересылки у постов'),
+        ('MaterialGramHideSendAs', 'Скрыть кнопку «Отправить как…»'),
+        ('MaterialGramHideSendAsSub', 'Меню выбора отправителя остаётся по долгому нажатию'),
+        ('MaterialGramMiniAvatars', 'Мини-аватарки отправителей'),
+        ('MaterialGramMiniAvatarsSub', 'Маленькая аватарка перед сообщением в группах'),
         ('MaterialGramHideStories', 'Скрыть истории'),
         ('MaterialGramHideStoriesSub', 'Убирает ряд историй над чатами'),
         ('MaterialGramChatListInfo', 'Эти настройки применяются после перезахода в приложение.'),
@@ -2913,6 +3087,198 @@ def patch_materialgram_chatlist() -> None:
     print("MaterialGram chat list options were applied.")
 
 
+def patch_materialgram_chat_options() -> None:
+    """Chat options: hide the "send as" button next to the input field."""
+    enter_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "Components" / "ChatActivityEnterView.java"
+    enter = read_text(enter_path)
+    enter = replace_once(
+        enter,
+        "    public void updateSendAsButton(boolean forceHide, boolean animated) {\n"
+        "        if (delegate == null) {\n"
+        "            return;\n"
+        "        }\n",
+        "    public void updateSendAsButton(boolean forceHide, boolean animated) {\n"
+        "        if (delegate == null) {\n"
+        "            return;\n"
+        "        }\n"
+        "        forceHide = forceHide || org.telegram.ui.MaterialGramSettings.isHideSendAs();\n",
+        "the send as button visibility"
+    )
+    write_text(enter_path, enter)
+    print("MaterialGram chat options were applied.")
+
+
+def patch_materialgram_main_options() -> None:
+    """Numbers, time with seconds, notification delay, bubble tails, share button."""
+    base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
+
+    locale_path = base / "messenger" / "LocaleController.java"
+    locale = read_text(locale_path)
+    locale = replace_once(
+        locale,
+        "    public static String formatShortNumber(int number, int[] rounded) {\n"
+        "        StringBuilder K = new StringBuilder();\n",
+        "    public static String formatShortNumber(int number, int[] rounded) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isFullNumbers()) {\n"
+        "            if (rounded != null) {\n"
+        "                rounded[0] = number;\n"
+        "            }\n"
+        "            return formatNumber(number, ',');\n"
+        "        }\n"
+        "        StringBuilder K = new StringBuilder();\n",
+        "the short number format"
+    )
+    locale = replace_once(
+        locale,
+        "    public FastDateFormat getFormatterDay() {\n"
+        "        if (formatterDay == null) {\n",
+        "    public FastDateFormat getFormatterDay() {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isSecondsTime()) {\n"
+        "            return getFormatterDayWithSeconds();\n"
+        "        }\n"
+        "        if (formatterDay == null) {\n",
+        "the day time format"
+    )
+    write_text(locale_path, locale)
+
+    notif_path = base / "messenger" / "NotificationsController.java"
+    notif = read_text(notif_path)
+    notif = replace_once(
+        notif,
+        "notificationsQueue.postRunnable(notificationDelayRunnable, (onlineReason ? 3 * 1000 : 1000));",
+        "notificationsQueue.postRunnable(notificationDelayRunnable, org.telegram.ui.MaterialGramSettings.isNoNotificationDelay() ? 0 : (onlineReason ? 3 * 1000 : 1000));",
+        "the notification delay"
+    )
+    write_text(notif_path, notif)
+
+    cell_path = base / "ui" / "Cells" / "ChatMessageCell.java"
+    cell = read_text(cell_path)
+    cell = replace_once(
+        cell,
+        "    public void drawBackground(Canvas canvas, int left, int top, int right, int bottom, boolean pinnedTop, boolean pinnedBottom, boolean selected, int keyboardHeight) {\n",
+        "    public void drawBackground(Canvas canvas, int left, int top, int right, int bottom, boolean pinnedTop, boolean pinnedBottom, boolean selected, int keyboardHeight) {\n"
+        "        pinnedBottom = pinnedBottom || org.telegram.ui.MaterialGramSettings.isNoTail();\n",
+        "the message bubble tail"
+    )
+    cell = replace_once(
+        cell,
+        "    protected boolean checkNeedDrawShareButton(MessageObject messageObject) {\n",
+        "    protected boolean checkNeedDrawShareButton(MessageObject messageObject) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isHideShare()) {\n"
+        "            return false;\n"
+        "        }\n",
+        "the share button"
+    )
+    write_text(cell_path, cell)
+    print("MaterialGram main options were applied.")
+
+
+def patch_materialgram_mini_avatars() -> None:
+    """Chat list: a small avatar of the last message's sender before the text in group chats."""
+    cell_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "Cells" / "DialogCell.java"
+    cell = read_text(cell_path)
+    cell = replace_once(
+        cell,
+        "    private int messageTop;\n",
+        "    private ImageReceiver mgMiniAvatar;\n"
+        "    private AvatarDrawable mgMiniAvatarDrawable;\n"
+        "    private long mgMiniAvatarId;\n"
+        "\n"
+        "    private boolean mgMiniAvatarActive() {\n"
+        "        if (!org.telegram.ui.MaterialGramSettings.isMiniAvatars() || message == null || chat == null) {\n"
+        "            return false;\n"
+        "        }\n"
+        "        if (message.isOutOwner() || isForumCell()) {\n"
+        "            return false;\n"
+        "        }\n"
+        "        if (ChatObject.isChannel(chat) && !chat.megagroup) {\n"
+        "            return false;\n"
+        "        }\n"
+        "        return message.getFromChatId() > 0;\n"
+        "    }\n"
+        "\n"
+        "    private int mgMiniShift() {\n"
+        "        return mgMiniAvatarActive() ? dp(22) : 0;\n"
+        "    }\n"
+        "\n"
+        "    private void mgDrawMiniAvatar(Canvas canvas, float top) {\n"
+        "        if (!mgMiniAvatarActive()) {\n"
+        "            return;\n"
+        "        }\n"
+        "        if (mgMiniAvatar == null) {\n"
+        "            mgMiniAvatar = new ImageReceiver(this);\n"
+        "            mgMiniAvatar.setRoundRadius(dp(9));\n"
+        "            mgMiniAvatarDrawable = new AvatarDrawable();\n"
+        "            if (isAttachedToWindow()) {\n"
+        "                mgMiniAvatar.onAttachedToWindow();\n"
+        "            }\n"
+        "        }\n"
+        "        final long fromId = message.getFromChatId();\n"
+        "        if (mgMiniAvatarId != fromId) {\n"
+        "            final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(fromId);\n"
+        "            if (user == null) {\n"
+        "                return;\n"
+        "            }\n"
+        "            mgMiniAvatarId = fromId;\n"
+        "            mgMiniAvatarDrawable.setInfo(currentAccount, user);\n"
+        "            mgMiniAvatar.setForUserOrChat(user, mgMiniAvatarDrawable);\n"
+        "        }\n"
+        "        mgMiniAvatar.setImageCoords(messageLeft, top + dp(1), dp(18), dp(18));\n"
+        "        mgMiniAvatar.draw(canvas);\n"
+        "    }\n"
+        "\n"
+        "    private int messageTop;\n",
+        "the DialogCell mini avatar helpers"
+    )
+    cell = replace_once(
+        cell,
+        "    protected void onDetachedFromWindow() {\n"
+        "        super.onDetachedFromWindow();\n"
+        "        isSliding = false;\n",
+        "    protected void onDetachedFromWindow() {\n"
+        "        super.onDetachedFromWindow();\n"
+        "        if (mgMiniAvatar != null) {\n"
+        "            mgMiniAvatar.onDetachedFromWindow();\n"
+        "        }\n"
+        "        isSliding = false;\n",
+        "the DialogCell detach"
+    )
+    cell = replace_once(
+        cell,
+        "    protected void onAttachedToWindow() {\n"
+        "        super.onAttachedToWindow();\n"
+        "        avatarImage.onAttachedToWindow();\n",
+        "    protected void onAttachedToWindow() {\n"
+        "        super.onAttachedToWindow();\n"
+        "        if (mgMiniAvatar != null) {\n"
+        "            mgMiniAvatar.onAttachedToWindow();\n"
+        "        }\n"
+        "        avatarImage.onAttachedToWindow();\n",
+        "the DialogCell attach"
+    )
+    cell = replace_once(
+        cell,
+        "        messageWidth = Math.max(dp(12), messageWidth);\n"
+        "        buttonTop = dp(useForceThreeLines",
+        "        messageWidth = Math.max(dp(12), messageWidth - mgMiniShift());\n"
+        "        buttonTop = dp(useForceThreeLines",
+        "the DialogCell message width"
+    )
+    cell = replace_once(
+        cell,
+        "                if (updateHelper.typingProgres != 1f) {\n"
+        "                    canvas.save();\n"
+        "                    canvas.translate(messageLeft, top);\n",
+        "                if (updateHelper.typingProgres != 1f) {\n"
+        "                    mgDrawMiniAvatar(canvas, top);\n"
+        "                    canvas.save();\n"
+        "                    canvas.translate(messageLeft + mgMiniShift(), top);\n",
+        "the DialogCell message drawing"
+    )
+    write_text(cell_path, cell)
+    print("MaterialGram mini avatars were applied.")
+
+
 def main() -> None:
     if not UPSTREAM.is_dir():
         fail("Telegram submodule is not checked out. Use actions/checkout with submodules: recursive.")
@@ -3055,6 +3421,9 @@ def main() -> None:
     patch_materialgram_privacy()
     patch_materialgram_tabs_layout()
     patch_materialgram_chatlist()
+    patch_materialgram_chat_options()
+    patch_materialgram_main_options()
+    patch_materialgram_mini_avatars()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
