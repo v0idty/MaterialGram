@@ -3280,11 +3280,12 @@ def patch_materialgram_mini_avatars() -> None:
 
 
 def patch_materialgram_badges() -> None:
-    """Load the public badge list with a local cache and draw compact marks after sender names."""
+    """Load the public badge list and draw a tappable developer hammer after sender names."""
     base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
     ui = base / "ui"
     write_text(ui / "MaterialGramBadges.java", """package org.telegram.ui;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -3292,6 +3293,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.view.MotionEvent;
 import android.view.View;
 
 import org.json.JSONArray;
@@ -3309,6 +3311,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
@@ -3328,6 +3331,12 @@ public final class MaterialGramBadges {
     private static volatile long lastSuccess;
     private static volatile long lastAttempt;
     private static volatile WeakReference<View> lastCell;
+    private static final WeakHashMap<View, BadgeTouchState> TOUCH_STATES = new WeakHashMap<>();
+
+    private static final class BadgeTouchState {
+        final RectF bounds = new RectF();
+        boolean pressed;
+    }
 
     private MaterialGramBadges() {
     }
@@ -3465,7 +3474,7 @@ public final class MaterialGramBadges {
         }, "MaterialGramBadges").start();
     }
 
-    public static void draw(Canvas canvas, long userId, float x, float centerY, float alpha, View cell) {
+    public static void draw(Canvas canvas, long userId, float x, float centerY, float alpha, View cell, float originX, float originY) {
         if (canvas == null || userId <= 0 || cell == null) {
             return;
         }
@@ -3477,14 +3486,82 @@ public final class MaterialGramBadges {
         loadCache(context);
         refresh(context);
 
-        float width = dp(15);
-        float gap = dp(2);
+        BadgeTouchState touchState;
+        synchronized (TOUCH_STATES) {
+            touchState = TOUCH_STATES.get(cell);
+            if (touchState == null) {
+                touchState = new BadgeTouchState();
+                TOUCH_STATES.put(cell, touchState);
+            }
+            if (developers.contains(userId)) {
+                float size = dp(16);
+                touchState.bounds.set(
+                    originX + x - dp(6),
+                    originY + centerY - dp(16),
+                    originX + x + size + dp(6),
+                    originY + centerY + dp(16)
+                );
+            } else {
+                touchState.bounds.setEmpty();
+                touchState.pressed = false;
+            }
+        }
+
+        float size = dp(16);
+        float gap = dp(3);
         if (developers.contains(userId)) {
-            drawMark(canvas, x, centerY, width, alpha, 0xFFE2A126, "D");
-            x += width + gap;
+            drawHammer(canvas, x, centerY, size, alpha);
+            x += size + gap;
         }
         if (supporters.contains(userId)) {
-            drawMark(canvas, x, centerY, width, alpha, 0xFF8A63D2, "★");
+            drawMark(canvas, x, centerY, dp(15), alpha, 0xFF8A63D2, "★");
+        }
+    }
+
+    private static void drawHammer(Canvas canvas, float x, float centerY, float size, float alpha) {
+        BADGE_PAINT.setStyle(Paint.Style.FILL);
+        BADGE_PAINT.setTextAlign(Paint.Align.CENTER);
+        BADGE_PAINT.setTypeface(Typeface.DEFAULT);
+        BADGE_PAINT.setTextSize(size);
+        BADGE_PAINT.setAlpha(Math.round(255 * alpha));
+        float baseline = centerY - (BADGE_PAINT.ascent() + BADGE_PAINT.descent()) / 2f;
+        canvas.drawText("🔨", x + size / 2f, baseline, BADGE_PAINT);
+    }
+
+    public static boolean checkTouch(View cell, MotionEvent event, float x, float y) {
+        if (cell == null || event == null) {
+            return false;
+        }
+        BadgeTouchState state;
+        synchronized (TOUCH_STATES) {
+            state = TOUCH_STATES.get(cell);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                if (state == null || !state.bounds.contains(x, y)) {
+                    return false;
+                }
+                state.pressed = true;
+                return true;
+            }
+            if (state == null || !state.pressed) {
+                return false;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                state.pressed = false;
+                return true;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                boolean clicked = state.bounds.contains(x, y);
+                state.pressed = false;
+                if (clicked) {
+                    new AlertDialog.Builder(cell.getContext())
+                        .setTitle("Молоток разработчика")
+                        .setMessage("Этот значок показывает, что пользователь участвует в разработке MaterialGram.")
+                        .setPositiveButton("Понятно", null)
+                        .show();
+                }
+                return true;
+            }
+            return true;
         }
     }
 
@@ -3504,7 +3581,7 @@ public final class MaterialGramBadges {
         float baseline = centerY - (BADGE_PAINT.ascent() + BADGE_PAINT.descent()) / 2f;
         canvas.drawText(label, x + width / 2f, baseline, BADGE_PAINT);
     }
-}
+
 """)
 
     cell_path = ui / "Cells" / "ChatMessageCell.java"
@@ -3514,9 +3591,26 @@ public final class MaterialGramBadges {
         "            nameLayout.draw(canvas);\n"
         "            Theme.chat_namePaint.setAlpha(oldAlpha);\n",
         "            nameLayout.draw(canvas);\n"
-        "            org.telegram.ui.MaterialGramBadges.draw(canvas, currentMessageObject.getFromChatId(), nameLayoutWidth + dp(4), nameLayout.getHeight() / 2f, nameAlpha, this);\n"
+        "            org.telegram.ui.MaterialGramBadges.draw(canvas, currentMessageObject.getFromChatId(), nameLayoutWidth + dp(4), nameLayout.getHeight() / 2f, nameAlpha, this, nx, ny);\n"
         "            Theme.chat_namePaint.setAlpha(oldAlpha);\n",
         "the group sender name badge"
+    )
+    cell = replace_once(
+        cell,
+        "        if (!result) {\n"
+        "            result = checkNameMotionEvent(event);\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameStatusMotionEvent(event);\n",
+        "        if (!result) {\n"
+        "            result = org.telegram.ui.MaterialGramBadges.checkTouch(this, event, getEventX(event), getEventY(event));\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameMotionEvent(event);\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameStatusMotionEvent(event);\n",
+        "the clickable developer badge"
     )
     write_text(cell_path, cell)
 
