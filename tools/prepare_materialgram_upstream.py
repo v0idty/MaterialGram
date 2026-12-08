@@ -3511,11 +3511,11 @@ public final class MaterialGramBadges {
     cell = read_text(cell_path)
     cell = replace_once(
         cell,
-        "            nameLayout.draw(canvas);\\n"
-        "            Theme.chat_namePaint.setAlpha(oldAlpha);\\n",
-        "            nameLayout.draw(canvas);\\n"
-        "            org.telegram.ui.MaterialGramBadges.draw(canvas, currentMessageObject.getFromChatId(), nameLayoutWidth + dp(4), nameLayout.getHeight() / 2f, nameAlpha, this);\\n"
-        "            Theme.chat_namePaint.setAlpha(oldAlpha);\\n",
+        "            nameLayout.draw(canvas);\n"
+        "            Theme.chat_namePaint.setAlpha(oldAlpha);\n",
+        "            nameLayout.draw(canvas);\n"
+        "            org.telegram.ui.MaterialGramBadges.draw(canvas, currentMessageObject.getFromChatId(), nameLayoutWidth + dp(4), nameLayout.getHeight() / 2f, nameAlpha, this);\n"
+        "            Theme.chat_namePaint.setAlpha(oldAlpha);\n",
         "the group sender name badge"
     )
     write_text(cell_path, cell)
