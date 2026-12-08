@@ -3609,6 +3609,7 @@ public final class MaterialGramBadges {
         float baseline = centerY - (BADGE_PAINT.ascent() + BADGE_PAINT.descent()) / 2f;
         canvas.drawText(label, x + width / 2f, baseline, BADGE_PAINT);
     }
+}
 
 """)
 
