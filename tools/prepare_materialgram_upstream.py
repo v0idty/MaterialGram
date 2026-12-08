@@ -3279,6 +3279,248 @@ def patch_materialgram_mini_avatars() -> None:
     print("MaterialGram mini avatars were applied.")
 
 
+def patch_materialgram_badges() -> None:
+    """Load the public badge list with a local cache and draw compact marks after sender names."""
+    base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
+    ui = base / "ui"
+    write_text(ui / "MaterialGramBadges.java", """package org.telegram.ui;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.View;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+import org.telegram.messenger.ApplicationLoader;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
+import static org.telegram.messenger.AndroidUtilities.dp;
+
+/** Public MaterialGram badge list with a six-hour local cache. */
+public final class MaterialGramBadges {
+    private static final String PREFS = "materialgram_badges";
+    private static final String CLOUDFLARE_URL = "https://materialgram-badges.arturuseinov67.workers.dev/badges.json";
+    private static final String GITHUB_URL = "https://raw.githubusercontent.com/v0idty/materialgram-badges/main/badges.json";
+    private static final long CACHE_MS = 6L * 60L * 60L * 1000L;
+    private static final long RETRY_MS = 10L * 60L * 1000L;
+    private static final Object LOCK = new Object();
+    private static final Paint BADGE_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static volatile Set<Long> developers = Collections.emptySet();
+    private static volatile Set<Long> supporters = Collections.emptySet();
+    private static volatile boolean cacheLoaded;
+    private static volatile boolean loading;
+    private static volatile long lastSuccess;
+    private static volatile long lastAttempt;
+    private static volatile WeakReference<View> lastCell;
+
+    private MaterialGramBadges() {
+    }
+
+    private static Set<Long> parseIds(JSONArray values) throws JSONException {
+        Set<Long> result = new HashSet<>();
+        for (int i = 0; i < values.length(); i++) {
+            try {
+                long id = Long.parseLong(String.valueOf(values.get(i)));
+                if (id > 0) {
+                    result.add(id);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return Collections.unmodifiableSet(result);
+    }
+
+    private static Set<Long> readCachedIds(SharedPreferences preferences, String key) {
+        Set<String> stored = preferences.getStringSet(key, Collections.<String>emptySet());
+        Set<Long> result = new HashSet<>();
+        for (String value : stored) {
+            try {
+                long id = Long.parseLong(value);
+                if (id > 0) {
+                    result.add(id);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return Collections.unmodifiableSet(result);
+    }
+
+    private static Set<String> toStrings(Set<Long> ids) {
+        Set<String> result = new HashSet<>();
+        for (Long id : ids) {
+            result.add(String.valueOf(id));
+        }
+        return result;
+    }
+
+    private static void loadCache(Context context) {
+        if (cacheLoaded) {
+            return;
+        }
+        synchronized (LOCK) {
+            if (cacheLoaded) {
+                return;
+            }
+            SharedPreferences preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            developers = readCachedIds(preferences, "dev");
+            supporters = readCachedIds(preferences, "supporter");
+            lastSuccess = preferences.getLong("updated", 0L);
+            cacheLoaded = true;
+        }
+    }
+
+    private static JSONObject download(String address) throws Exception {
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(address).openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("User-Agent", "MaterialGram");
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new java.io.IOException("HTTP " + status);
+            }
+            StringBuilder body = new StringBuilder();
+            try (InputStream input = connection.getInputStream();
+                 BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    body.append(line);
+                    if (body.length() > 65536) {
+                        throw new java.io.IOException("Badge list is too large");
+                    }
+                }
+            }
+            return new JSONObject(body.toString());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static void refresh(Context context) {
+        long now = System.currentTimeMillis();
+        if (now - lastSuccess < CACHE_MS || now - lastAttempt < RETRY_MS) {
+            return;
+        }
+        synchronized (LOCK) {
+            now = System.currentTimeMillis();
+            if (loading || now - lastSuccess < CACHE_MS || now - lastAttempt < RETRY_MS) {
+                return;
+            }
+            loading = true;
+            lastAttempt = now;
+        }
+        new Thread(() -> {
+            boolean updated = false;
+            try {
+                JSONObject data;
+                try {
+                    data = download(CLOUDFLARE_URL);
+                } catch (Exception cloudflareError) {
+                    data = download(GITHUB_URL);
+                }
+                Set<Long> newDevelopers = parseIds(data.getJSONArray("dev"));
+                Set<Long> newSupporters = parseIds(data.getJSONArray("supporter"));
+                developers = newDevelopers;
+                supporters = newSupporters;
+                Context appContext = ApplicationLoader.applicationContext;
+                if (appContext != null) {
+                    appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                        .putStringSet("dev", toStrings(newDevelopers))
+                        .putStringSet("supporter", toStrings(newSupporters))
+                        .putLong("updated", System.currentTimeMillis())
+                        .apply();
+                }
+                lastSuccess = System.currentTimeMillis();
+                updated = true;
+            } catch (Exception ignored) {
+                // Keep the last known list if both public endpoints are unavailable.
+            } finally {
+                loading = false;
+                WeakReference<View> reference = lastCell;
+                View view = reference == null ? null : reference.get();
+                if (updated && view != null) {
+                    view.postInvalidate();
+                }
+            }
+        }, "MaterialGramBadges").start();
+    }
+
+    public static void draw(Canvas canvas, long userId, float x, float centerY, float alpha, View cell) {
+        if (canvas == null || userId <= 0 || cell == null) {
+            return;
+        }
+        Context context = ApplicationLoader.applicationContext;
+        if (context == null) {
+            return;
+        }
+        lastCell = new WeakReference<>(cell);
+        loadCache(context);
+        refresh(context);
+
+        float width = dp(15);
+        float gap = dp(2);
+        if (developers.contains(userId)) {
+            drawMark(canvas, x, centerY, width, alpha, 0xFFE2A126, "D");
+            x += width + gap;
+        }
+        if (supporters.contains(userId)) {
+            drawMark(canvas, x, centerY, width, alpha, 0xFF8A63D2, "★");
+        }
+    }
+
+    private static void drawMark(Canvas canvas, float x, float centerY, float width, float alpha, int color, String label) {
+        float height = dp(13);
+        float radius = dp(4);
+        BADGE_PAINT.setStyle(Paint.Style.FILL);
+        BADGE_PAINT.setColor(color);
+        BADGE_PAINT.setAlpha(Math.round(Color.alpha(color) * alpha));
+        canvas.drawRoundRect(new RectF(x, centerY - height / 2f, x + width, centerY + height / 2f), radius, radius, BADGE_PAINT);
+
+        BADGE_PAINT.setColor(Color.WHITE);
+        BADGE_PAINT.setAlpha(Math.round(255 * alpha));
+        BADGE_PAINT.setTextAlign(Paint.Align.CENTER);
+        BADGE_PAINT.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        BADGE_PAINT.setTextSize(dp(8));
+        float baseline = centerY - (BADGE_PAINT.ascent() + BADGE_PAINT.descent()) / 2f;
+        canvas.drawText(label, x + width / 2f, baseline, BADGE_PAINT);
+    }
+}
+""")
+
+    cell_path = ui / "Cells" / "ChatMessageCell.java"
+    cell = read_text(cell_path)
+    cell = replace_once(
+        cell,
+        "            nameLayout.draw(canvas);\\n"
+        "            Theme.chat_namePaint.setAlpha(oldAlpha);\\n",
+        "            nameLayout.draw(canvas);\\n"
+        "            org.telegram.ui.MaterialGramBadges.draw(canvas, currentMessageObject.getFromChatId(), nameLayoutWidth + dp(4), nameLayout.getHeight() / 2f, nameAlpha, this);\\n"
+        "            Theme.chat_namePaint.setAlpha(oldAlpha);\\n",
+        "the group sender name badge"
+    )
+    write_text(cell_path, cell)
+
+
 def patch_materialgram_ghost() -> None:
     """Ghost update: hidden online, no read receipts, no typing, kept deleted messages, approximate last seen.
 
@@ -3951,6 +4193,7 @@ def main() -> None:
     patch_materialgram_chat_options()
     patch_materialgram_main_options()
     patch_materialgram_mini_avatars()
+    patch_materialgram_badges()
     patch_materialgram_ghost()
 
     print("MaterialGram branding and package ID applied.")
