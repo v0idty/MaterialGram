@@ -54,6 +54,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Compile patched Telegram Java source
+        working-directory: upstream/Telegram-Android
+        run: ./gradlew --no-daemon :TMessagesProj:compileDebugJavaWithJavac
+
       - name: Build real Telegram Android client
         working-directory: upstream/Telegram-Android
         run: ./gradlew --no-daemon --stacktrace :TMessagesProj_App:assembleAfatDebug
