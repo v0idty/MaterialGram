@@ -3283,6 +3283,19 @@ def patch_materialgram_badges() -> None:
     """Load the public badge list and draw a tappable developer hammer after sender names."""
     base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
     ui = base / "ui"
+    drawable_dir = UPSTREAM / "TMessagesProj" / "src" / "main" / "res" / "drawable"
+    drawable_dir.mkdir(parents=True, exist_ok=True)
+    write_text(drawable_dir / "mg_icon_developer_hammer.xml", """<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFE2A126"
+        android:pathData="M2,19.63L13.43,8.2l-0.71,-0.7 1.42,-1.43L12,3.89c1.2,-1.19 3.09,-1.19 4.27,0l3.6,3.61 -1.42,1.41h2.84l0.71,0.71 -3.55,3.59 -0.71,-0.71V9.62l-1.47,1.42 -0.71,-0.71L4.13,21.76Z" />
+</vector>
+""")
     write_text(ui / "MaterialGramBadges.java", """package org.telegram.ui;
 
 import android.app.AlertDialog;
@@ -3292,6 +3305,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
@@ -3331,6 +3345,7 @@ public final class MaterialGramBadges {
     private static volatile long lastSuccess;
     private static volatile long lastAttempt;
     private static volatile WeakReference<View> lastCell;
+    private static Drawable hammerDrawable;
     private static final WeakHashMap<View, BadgeTouchState> TOUCH_STATES = new WeakHashMap<>();
 
     private static final class BadgeTouchState {
@@ -3518,14 +3533,27 @@ public final class MaterialGramBadges {
         }
     }
 
+    private static Drawable getHammerDrawable(Context context) {
+        if (hammerDrawable == null) {
+            Drawable drawable = context.getDrawable(org.telegram.messenger.R.drawable.mg_icon_developer_hammer);
+            if (drawable != null) {
+                hammerDrawable = drawable.mutate();
+            }
+        }
+        return hammerDrawable;
+    }
+
     private static void drawHammer(Canvas canvas, float x, float centerY, float size, float alpha) {
-        BADGE_PAINT.setStyle(Paint.Style.FILL);
-        BADGE_PAINT.setTextAlign(Paint.Align.CENTER);
-        BADGE_PAINT.setTypeface(Typeface.DEFAULT);
-        BADGE_PAINT.setTextSize(size);
-        BADGE_PAINT.setAlpha(Math.round(255 * alpha));
-        float baseline = centerY - (BADGE_PAINT.ascent() + BADGE_PAINT.descent()) / 2f;
-        canvas.drawText("🔨", x + size / 2f, baseline, BADGE_PAINT);
+        Drawable drawable = getHammerDrawable(ApplicationLoader.applicationContext);
+        if (drawable == null) {
+            return;
+        }
+        int left = Math.round(x);
+        int top = Math.round(centerY - size / 2f);
+        drawable.setAlpha(Math.round(255 * alpha));
+        drawable.setBounds(left, top, left + Math.round(size), top + Math.round(size));
+        drawable.draw(canvas);
+        drawable.setAlpha(255);
     }
 
     public static boolean checkTouch(View cell, MotionEvent event, float x, float y) {
