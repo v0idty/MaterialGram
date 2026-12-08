@@ -3280,7 +3280,7 @@ def patch_materialgram_mini_avatars() -> None:
 
 
 def patch_materialgram_badges() -> None:
-    """Load the public badge list with a local cache and draw compact marks after sender names."""
+    """Load the public badge list and draw a tappable developer hammer after sender names."""
     base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
     ui = base / "ui"
     write_text(ui / "MaterialGramBadges.java", """package org.telegram.ui;
@@ -3597,19 +3597,19 @@ public final class MaterialGramBadges {
     )
     cell = replace_once(
         cell,
-        "        if (!result) {\\n"
-        "            result = checkNameMotionEvent(event);\\n"
-        "        }\\n"
-        "        if (!result) {\\n"
-        "            result = checkNameStatusMotionEvent(event);\\n",
-        "        if (!result) {\\n"
-        "            result = org.telegram.ui.MaterialGramBadges.checkTouch(this, event, getEventX(event), getEventY(event));\\n"
-        "        }\\n"
-        "        if (!result) {\\n"
-        "            result = checkNameMotionEvent(event);\\n"
-        "        }\\n"
-        "        if (!result) {\\n"
-        "            result = checkNameStatusMotionEvent(event);\\n",
+        "        if (!result) {\n"
+        "            result = checkNameMotionEvent(event);\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameStatusMotionEvent(event);\n",
+        "        if (!result) {\n"
+        "            result = org.telegram.ui.MaterialGramBadges.checkTouch(this, event, getEventX(event), getEventY(event));\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameMotionEvent(event);\n"
+        "        }\n"
+        "        if (!result) {\n"
+        "            result = checkNameStatusMotionEvent(event);\n",
         "the clickable developer badge"
     )
     write_text(cell_path, cell)
