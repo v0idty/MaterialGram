@@ -3279,6 +3279,533 @@ def patch_materialgram_mini_avatars() -> None:
     print("MaterialGram mini avatars were applied.")
 
 
+def patch_materialgram_ghost() -> None:
+    """Ghost update: hidden online, no read receipts, no typing, kept deleted messages, approximate last seen.
+
+    * Ghost mode: the pinned client never sends "online" to Telegram (and sends
+      "offline" once when the mode is switched on while the app is open).
+    * Kept deleted messages: when Telegram says a message was deleted, the local copy
+      (text, media files) stays and gets a "deleted" mark. Only local data is kept.
+    * Approximate online: if a user hides the last seen time, the status line gets
+      the last moment this client noticed activity of that user.
+    """
+    base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
+    ui = base / "ui"
+
+    # ---- settings getters -------------------------------------------------
+    settings_path = ui / "MaterialGramSettings.java"
+    settings = read_text(settings_path)
+    settings = replace_once(
+        settings,
+        "    private MaterialGramSettings() {\n    }\n",
+        "    private MaterialGramSettings() {\n    }\n"
+        "\n"
+        "    /** Never tell Telegram that we are online. Off by default. */\n"
+        "    public static boolean isGhostMode() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"ghost_mode\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setGhostMode(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"ghost_mode\", value).apply();\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /** Keep messages that were deleted by the other side (local copy only). Off by default. */\n"
+        "    public static boolean isSaveDeleted() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"save_deleted\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setSaveDeleted(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"save_deleted\", value).apply();\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /** Show when this client last noticed a user whose last seen time is hidden. Off by default. */\n"
+        "    public static boolean isApproxOnline() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"approx_online\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setApproxOnline(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"approx_online\", value).apply();\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /** Do not tell the other side that we read the chat. Off by default. */\n"
+        "    public static boolean isGhostNoRead() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"ghost_no_read\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setGhostNoRead(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"ghost_no_read\", value).apply();\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /** Do not send typing, recording and other chat actions. Off by default. */\n"
+        "    public static boolean isGhostNoTyping() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"ghost_no_typing\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setGhostNoTyping(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"ghost_no_typing\", value).apply();\n"
+        "        }\n"
+        "    }\n",
+        "the MaterialGramSettings constructor"
+    )
+    write_text(settings_path, settings)
+
+    # ---- helper class -----------------------------------------------------
+    write_text(ui / "MaterialGramGhost.java", """package org.telegram.ui;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.text.TextUtils;
+
+import org.telegram.SQLite.SQLiteCursor;
+import org.telegram.SQLite.SQLiteDatabase;
+import org.telegram.SQLite.SQLitePreparedStatement;
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.MessagesStorage;
+import org.telegram.messenger.R;
+
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+
+/** Ghost update helpers owned by the MaterialGram fork. Everything here is local to this device. */
+public final class MaterialGramGhost {
+    private static final String CREATE_TABLE = "CREATE TABLE IF NOT EXISTS mg_deleted(uid INTEGER, mid INTEGER, PRIMARY KEY(uid, mid))";
+    private static final HashMap<Integer, Set<String>> deleted = new HashMap<>();
+    private static final Set<Integer> started = Collections.synchronizedSet(new HashSet<Integer>());
+    private static final HashMap<String, Long> lastWrite = new HashMap<>();
+
+    private MaterialGramGhost() {
+    }
+
+    private static String keyOf(long dialogId, int mid) {
+        return dialogId + ":" + mid;
+    }
+
+    private static Set<String> setFor(int account) {
+        synchronized (deleted) {
+            Set<String> set = deleted.get(account);
+            if (set == null) {
+                set = Collections.synchronizedSet(new HashSet<String>());
+                deleted.put(account, set);
+            }
+            return set;
+        }
+    }
+
+    /** Loads the kept-deleted marks of an account once (called from the periodic timer, cheap afterwards). */
+    public static void ensureLoaded(int account) {
+        if (!MaterialGramSettings.isSaveDeleted() || !started.add(account)) {
+            return;
+        }
+        final MessagesStorage storage = MessagesStorage.getInstance(account);
+        storage.getStorageQueue().postRunnable(() -> {
+            final Set<String> loaded = Collections.synchronizedSet(new HashSet<String>());
+            try {
+                final SQLiteDatabase db = storage.getDatabase();
+                db.executeFast(CREATE_TABLE).stepThis().dispose();
+                final SQLiteCursor cursor = db.queryFinalized("SELECT uid, mid FROM mg_deleted");
+                while (cursor.next()) {
+                    loaded.add(keyOf(cursor.longValue(0), cursor.intValue(1)));
+                }
+                cursor.dispose();
+            } catch (Throwable ignore) {
+            }
+            synchronized (deleted) {
+                final Set<String> old = deleted.get(account);
+                if (old != null) {
+                    loaded.addAll(old);
+                }
+                deleted.put(account, loaded);
+            }
+        });
+    }
+
+    public static boolean isDeleted(int account, long dialogId, int mid) {
+        final Set<String> set;
+        synchronized (deleted) {
+            set = deleted.get(account);
+        }
+        return set != null && set.contains(keyOf(dialogId, mid));
+    }
+
+    /**
+     * Instead of deleting the messages from the local database, only remembers that the other side
+     * deleted them. Must run on the storage queue. key == 0 means ids of the common message box.
+     */
+    public static void keepDeleted(int account, long key, ArrayList<Integer> mids) {
+        if (mids == null || mids.isEmpty()) {
+            return;
+        }
+        try {
+            final SQLiteDatabase db = MessagesStorage.getInstance(account).getDatabase();
+            db.executeFast(CREATE_TABLE).stepThis().dispose();
+            final String ids = TextUtils.join(",", mids);
+            final String sql = key != 0
+                    ? String.format(Locale.US, "SELECT uid, mid FROM messages_v2 WHERE mid IN(%s) AND uid = %d", ids, key)
+                    : String.format(Locale.US, "SELECT uid, mid FROM messages_v2 WHERE mid IN(%s) AND is_channel = 0", ids);
+            final ArrayList<long[]> found = new ArrayList<>();
+            final SQLiteCursor cursor = db.queryFinalized(sql);
+            while (cursor.next()) {
+                found.add(new long[]{cursor.longValue(0), cursor.intValue(1)});
+            }
+            cursor.dispose();
+            if (found.isEmpty()) {
+                return;
+            }
+            final Set<String> set = setFor(account);
+            final SQLitePreparedStatement state = db.executeFast("REPLACE INTO mg_deleted VALUES(?, ?)");
+            for (long[] row : found) {
+                state.requery();
+                state.bindLong(1, row[0]);
+                state.bindInteger(2, (int) row[1]);
+                state.step();
+                set.add(keyOf(row[0], (int) row[1]));
+            }
+            state.dispose();
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static SharedPreferences seenPrefs() {
+        final Context context = ApplicationLoader.applicationContext;
+        return context == null ? null : context.getSharedPreferences("materialgram_seen", Context.MODE_PRIVATE);
+    }
+
+    /** Remembers when this client noticed activity of a user. expires is the raw status value. */
+    public static void onUserStatus(int account, long userId, int expires) {
+        if (!MaterialGramSettings.isApproxOnline() || expires == 0) {
+            return;
+        }
+        final long now = System.currentTimeMillis();
+        final long seen = expires > now / 1000 || expires < 0 ? now : expires * 1000L;
+        final String key = account + "_" + userId;
+        synchronized (lastWrite) {
+            final Long last = lastWrite.get(key);
+            if (last != null && Math.abs(seen - last) < 30000) {
+                return;
+            }
+            lastWrite.put(key, seen);
+        }
+        final SharedPreferences p = seenPrefs();
+        if (p != null) {
+            p.edit().putLong(key, seen).apply();
+        }
+    }
+
+    /** Adds the last noticed time to a vague status line ("recently", "within a week"...). */
+    public static String approx(int account, long userId, String base) {
+        if (!MaterialGramSettings.isApproxOnline()) {
+            return base;
+        }
+        final SharedPreferences p = seenPrefs();
+        if (p == null) {
+            return base;
+        }
+        final long seen = p.getLong(account + "_" + userId, 0);
+        if (seen <= 0) {
+            return base;
+        }
+        final Calendar now = Calendar.getInstance();
+        final Calendar then = Calendar.getInstance();
+        then.setTimeInMillis(seen);
+        final boolean today = now.get(Calendar.YEAR) == then.get(Calendar.YEAR) && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR);
+        final String time = new SimpleDateFormat(today ? "HH:mm" : "d MMM, HH:mm", Locale.getDefault()).format(new Date(seen));
+        return base + " \\u00b7 " + LocaleController.formatString(R.string.MaterialGramSeenApprox, time);
+    }
+}
+""")
+
+    # ---- settings screen rows (privacy page) ------------------------------
+    screen_path = ui / "MaterialGramSettingsActivity.java"
+    screen = read_text(screen_path)
+    screen = replace_once(
+        screen,
+        "    private static final int ROW_PRIVACY_INFO = 31;\n",
+        "    private static final int ROW_PRIVACY_INFO = 31;\n"
+        "    private static final int ROW_GHOST_MODE = 80;\n"
+        "    private static final int ROW_SAVE_DELETED = 81;\n"
+        "    private static final int ROW_APPROX_ONLINE = 82;\n"
+        "    private static final int ROW_GHOST_INFO = 83;\n"
+        "    private static final int ROW_CAT_GHOST = 84;\n"
+        "    private static final int ROW_GHOST_NO_READ = 85;\n"
+        "    private static final int ROW_GHOST_NO_TYPING = 86;\n",
+        "the ghost row ids"
+    )
+    screen = replace_once(
+        screen,
+        "    public static final int PAGE_MAIN = 5;\n",
+        "    public static final int PAGE_MAIN = 5;\n    public static final int PAGE_GHOST = 6;\n",
+        "the ghost page id"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (page == PAGE_MAIN) {\n            rows.add(ROW_FULL_NUMBERS);\n",
+        "        } else if (page == PAGE_GHOST) {\n"
+        "            rows.add(ROW_GHOST_MODE);\n"
+        "            rows.add(ROW_GHOST_NO_READ);\n"
+        "            rows.add(ROW_GHOST_NO_TYPING);\n"
+        "            rows.add(ROW_SAVE_DELETED);\n"
+        "            rows.add(ROW_APPROX_ONLINE);\n"
+        "            rows.add(ROW_GHOST_INFO);\n"
+        "        } else if (page == PAGE_MAIN) {\n            rows.add(ROW_FULL_NUMBERS);\n",
+        "the ghost page rows"
+    )
+    screen = replace_once(
+        screen,
+        "            rows.add(ROW_CAT_PRIVACY);\n            rows.add(ROW_LINKS_HEADER);\n",
+        "            rows.add(ROW_CAT_PRIVACY);\n            rows.add(ROW_CAT_GHOST);\n            rows.add(ROW_LINKS_HEADER);\n",
+        "the hub ghost category"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (page == PAGE_MAIN) {\n            return LocaleController.getString(R.string.MaterialGramCatMain);\n",
+        "        } else if (page == PAGE_GHOST) {\n            return LocaleController.getString(R.string.MaterialGramCatGhost);\n"
+        "        } else if (page == PAGE_MAIN) {\n            return LocaleController.getString(R.string.MaterialGramCatMain);\n",
+        "the ghost page title"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (id == ROW_CAT_PRIVACY) {\n            presentFragment(new MaterialGramSettingsActivity(PAGE_PRIVACY));\n",
+        "        } else if (id == ROW_CAT_PRIVACY) {\n            presentFragment(new MaterialGramSettingsActivity(PAGE_PRIVACY));\n"
+        "        } else if (id == ROW_CAT_GHOST) {\n            presentFragment(new MaterialGramSettingsActivity(PAGE_GHOST));\n",
+        "the ghost category click"
+    )
+    screen = replace_once(
+        screen,
+        "                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatPrivacy), null, R.drawable.mg_icon_privacy, MaterialGramShapes.SUN, true, false);\n                    break;\n",
+        "                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatPrivacy), null, R.drawable.mg_icon_privacy, MaterialGramShapes.SUN, true, true);\n                    break;\n"
+        "                case ROW_CAT_GHOST:\n"
+        "                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramCatGhost), null, R.drawable.mg_icon_privacy, MaterialGramShapes.HEART, true, false);\n                    break;\n",
+        "the ghost category binding"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_CAT_PRIVACY:\n                case ROW_LINK_SOURCE:\n                    return TYPE_CATEGORY;\n",
+        "                case ROW_CAT_PRIVACY:\n                case ROW_CAT_GHOST:\n                case ROW_LINK_SOURCE:\n                    return TYPE_CATEGORY;\n",
+        "the ghost category view type"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (id == ROW_NO_TAIL) {\n            MaterialGramSettings.setNoTail(!MaterialGramSettings.isNoTail());\n",
+        "        } else if (id == ROW_GHOST_MODE) {\n"
+        "            MaterialGramSettings.setGhostMode(!MaterialGramSettings.isGhostMode());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_SAVE_DELETED) {\n"
+        "            MaterialGramSettings.setSaveDeleted(!MaterialGramSettings.isSaveDeleted());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_APPROX_ONLINE) {\n"
+        "            MaterialGramSettings.setApproxOnline(!MaterialGramSettings.isApproxOnline());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_GHOST_NO_READ) {\n"
+        "            MaterialGramSettings.setGhostNoRead(!MaterialGramSettings.isGhostNoRead());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_GHOST_NO_TYPING) {\n"
+        "            MaterialGramSettings.setGhostNoTyping(!MaterialGramSettings.isGhostNoTyping());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_NO_TAIL) {\n            MaterialGramSettings.setNoTail(!MaterialGramSettings.isNoTail());\n",
+        "the ghost toggle clicks"
+    )
+    screen = replace_once(
+        screen,
+        "|| id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN",
+        "|| id == ROW_GHOST_MODE || id == ROW_SAVE_DELETED || id == ROW_APPROX_ONLINE || id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING || id == ROW_CAT_GHOST\n"
+        "                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN",
+        "the enabled rows"
+    )
+    screen = replace_once(
+        screen,
+        "                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;\n",
+        "                    || id == ROW_GHOST_MODE || id == ROW_SAVE_DELETED || id == ROW_APPROX_ONLINE || id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING\n"
+        "                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;\n",
+        "the toggle rows"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_NO_TAIL: toggle(holder, position, R.string.MaterialGramNoTail,",
+        "                case ROW_GHOST_MODE: toggle(holder, position, R.string.MaterialGramGhostMode, R.string.MaterialGramGhostModeSub, R.drawable.mg_icon_privacy, MaterialGramShapes.HEART, MaterialGramSettings.isGhostMode()); break;\n"
+        "                case ROW_SAVE_DELETED: toggle(holder, position, R.string.MaterialGramSaveDeleted, R.string.MaterialGramSaveDeletedSub, R.drawable.mg_icon_chats, MaterialGramShapes.BURST, MaterialGramSettings.isSaveDeleted()); break;\n"
+        "                case ROW_APPROX_ONLINE: toggle(holder, position, R.string.MaterialGramApproxOnline, R.string.MaterialGramApproxOnlineSub, R.drawable.mg_icon_source, MaterialGramShapes.SUN, MaterialGramSettings.isApproxOnline()); break;\n"
+        "                case ROW_GHOST_NO_READ: toggle(holder, position, R.string.MaterialGramGhostNoRead, R.string.MaterialGramGhostNoReadSub, R.drawable.mg_icon_chats, MaterialGramShapes.PENTAGON, MaterialGramSettings.isGhostNoRead()); break;\n"
+        "                case ROW_GHOST_NO_TYPING: toggle(holder, position, R.string.MaterialGramGhostNoTyping, R.string.MaterialGramGhostNoTypingSub, R.drawable.mg_icon_chats, MaterialGramShapes.HEXAGON, MaterialGramSettings.isGhostNoTyping()); break;\n"
+        "                case ROW_GHOST_INFO: info(holder, R.string.MaterialGramGhostInfo); break;\n"
+        "                case ROW_NO_TAIL: toggle(holder, position, R.string.MaterialGramNoTail,",
+        "the ghost row binding"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_NO_NOTIF_DELAY:\n                    return TYPE_TOGGLE;\n",
+        "                case ROW_NO_NOTIF_DELAY:\n"
+        "                case ROW_GHOST_MODE:\n"
+        "                case ROW_SAVE_DELETED:\n"
+        "                case ROW_APPROX_ONLINE:\n"
+        "                case ROW_GHOST_NO_READ:\n"
+        "                case ROW_GHOST_NO_TYPING:\n"
+        "                    return TYPE_TOGGLE;\n",
+        "the ghost row view types"
+    )
+    write_text(screen_path, screen)
+
+    # ---- strings ----------------------------------------------------------
+    strings_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "res" / "values" / "strings.xml"
+    strings = read_text(strings_path)
+    for name, value in [
+        ('MaterialGramGhostMode', 'Режим призрака'),
+        ('MaterialGramGhostModeSub', 'Не показывать, что ты в сети'),
+        ('MaterialGramSaveDeleted', 'Сохранять удалённые'),
+        ('MaterialGramSaveDeletedSub', 'Сообщения и медиа, удалённые собеседником, остаются у тебя с пометкой'),
+        ('MaterialGramApproxOnline', 'Примерный онлайн'),
+        ('MaterialGramApproxOnlineSub', 'Если время захода скрыто, показывать, когда человека последний раз замечали'),
+        ('MaterialGramCatGhost', 'Призрак'),
+        ('MaterialGramGhostNoRead', 'Не читать'),
+        ('MaterialGramGhostNoReadSub', 'Собеседник не увидит, что ты прочитал сообщения'),
+        ('MaterialGramGhostNoTyping', 'Не печатать'),
+        ('MaterialGramGhostNoTypingSub', 'Не отправлять «печатает…», «записывает голосовое» и похожие статусы'),
+        ('MaterialGramGhostInfo', 'У «Не читать» на сервере чат остаётся непрочитанным, поэтому после перезапуска счётчик может вернуться. Удалённые сообщения хранятся лишь на этом устройстве. Примерный онлайн это не настоящее время захода, а момент, когда приложение заметило активность человека.'),
+        ('MaterialGramDeletedMark', 'удалено'),
+        ('MaterialGramSeenApprox', 'замечен ~%1$s'),
+    ]:
+        if f'name="{name}"' not in strings:
+            entry = f'    <string name="{name}">{value}</string>\n'
+            strings = replace_once(strings, "</resources>", entry + "</resources>", f"the {name} string resource")
+    write_text(strings_path, strings)
+
+    # ---- ghost mode: never send "online" ---------------------------------
+    controller_path = base / "messenger" / "MessagesController.java"
+    controller = read_text(controller_path)
+    controller = replace_once(
+        controller,
+        "if (!ignoreSetOnline && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {",
+        "if (!ignoreSetOnline && !org.telegram.ui.MaterialGramSettings.isGhostMode() && getConnectionsManager().getPauseTime() == 0 && ApplicationLoader.isScreenOn && !ApplicationLoader.mainInterfacePausedStageQueue) {",
+        "the online status sending"
+    )
+    controller = replace_once(
+        controller,
+        "    public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {\n",
+        "    public boolean sendTyping(long dialogId, long threadMsgId, int action, String emojicon, int classGuid) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isGhostNoTyping()) {\n"
+        "            return false;\n"
+        "        }\n",
+        "the typing status sending"
+    )
+    controller = replace_once(
+        controller,
+        "    private void completeReadTask(ReadTask task) {\n",
+        "    private void completeReadTask(ReadTask task) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isGhostNoRead()) {\n"
+        "            return;\n"
+        "        }\n",
+        "the read receipt sending"
+    )
+    controller = replace_once(
+        controller,
+        "    public void updateTimerProc() {\n        long currentTime = System.currentTimeMillis();\n",
+        "    public void updateTimerProc() {\n        long currentTime = System.currentTimeMillis();\n"
+        "        org.telegram.ui.MaterialGramGhost.ensureLoaded(currentAccount);\n",
+        "the periodic timer"
+    )
+
+    # ---- kept deleted messages -------------------------------------------
+    controller = replace_once(
+        controller,
+        "                getMessagesStorage().getStorageQueue().postRunnable(() -> {\n"
+        "                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, arrayList, false, true, 0, 0);\n"
+        "                    getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, arrayList, dialogIds);\n"
+        "                });\n",
+        "                getMessagesStorage().getStorageQueue().postRunnable(() -> {\n"
+        "                    if (org.telegram.ui.MaterialGramSettings.isSaveDeleted()) {\n"
+        "                        org.telegram.ui.MaterialGramGhost.keepDeleted(currentAccount, key, arrayList);\n"
+        "                        return;\n"
+        "                    }\n"
+        "                    ArrayList<Long> dialogIds = getMessagesStorage().markMessagesAsDeleted(key, arrayList, false, true, 0, 0);\n"
+        "                    getMessagesStorage().updateDialogsWithDeletedMessages(key, -key, arrayList, dialogIds);\n"
+        "                });\n",
+        "the server side message deletion"
+    )
+    controller = replace_once(
+        controller,
+        "    protected void deleteMessagesByPush(long dialogId, ArrayList<Integer> ids, long channelId) {\n",
+        "    protected void deleteMessagesByPush(long dialogId, ArrayList<Integer> ids, long channelId) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isSaveDeleted()) {\n"
+        "            getMessagesStorage().getStorageQueue().postRunnable(() -> {\n"
+        "                getMessagesStorage().deletePushMessages(dialogId, ids);\n"
+        "                org.telegram.ui.MaterialGramGhost.keepDeleted(currentAccount, dialogId, ids);\n"
+        "            });\n"
+        "            return;\n"
+        "        }\n",
+        "the push message deletion"
+    )
+
+    # ---- approximate online ----------------------------------------------
+    controller = replace_once(
+        controller,
+        "                        toDbUser.status = update.status;\n"
+        "                        dbUsersStatus.add(toDbUser);\n",
+        "                        toDbUser.status = update.status;\n"
+        "                        org.telegram.ui.MaterialGramGhost.onUserStatus(currentAccount, update.user_id, update.status != null ? update.status.expires : 0);\n"
+        "                        dbUsersStatus.add(toDbUser);\n",
+        "the user status update"
+    )
+    write_text(controller_path, controller)
+
+    locale_path = base / "messenger" / "LocaleController.java"
+    locale = read_text(locale_path)
+    for key, resource, label in (
+        ("Lately", "Lately", "the lately status"),
+        ("WithinAWeek", "WithinAWeek", "the within a week status"),
+        ("WithinAMonth", "WithinAMonth", "the within a month status"),
+    ):
+        locale = replace_once(
+            locale,
+            f'                    return getString("{key}", R.string.{resource});\n',
+            f'                    return org.telegram.ui.MaterialGramGhost.approx(currentAccount, user.id, getString("{key}", R.string.{resource}));\n',
+            label
+        )
+    write_text(locale_path, locale)
+
+    # ---- "deleted" mark in the message time line ---------------------------
+    cell_path = ui / "Cells" / "ChatMessageCell.java"
+    cell = read_text(cell_path)
+    cell = replace_once(
+        cell,
+        "        if (currentMessageObject.isStakedDice()) {\n"
+        "            currentTimeString = TextUtils.concat(\"\U0001F48E\"",
+        "        if (org.telegram.ui.MaterialGramSettings.isSaveDeleted() && org.telegram.ui.MaterialGramGhost.isDeleted(currentAccount, currentMessageObject.getDialogId(), currentMessageObject.getId())) {\n"
+        "            currentTimeString = TextUtils.concat(getString(R.string.MaterialGramDeletedMark), \", \", currentTimeString);\n"
+        "        }\n"
+        "        if (currentMessageObject.isStakedDice()) {\n"
+        "            currentTimeString = TextUtils.concat(\"\U0001F48E\"",
+        "the message time line"
+    )
+    write_text(cell_path, cell)
+    print("MaterialGram ghost update was applied.")
+
+
 def main() -> None:
     if not UPSTREAM.is_dir():
         fail("Telegram submodule is not checked out. Use actions/checkout with submodules: recursive.")
@@ -3424,6 +3951,7 @@ def main() -> None:
     patch_materialgram_chat_options()
     patch_materialgram_main_options()
     patch_materialgram_mini_avatars()
+    patch_materialgram_ghost()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
