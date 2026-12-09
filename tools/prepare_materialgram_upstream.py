@@ -3285,15 +3285,22 @@ def patch_materialgram_badges() -> None:
     ui = base / "ui"
     drawable_dir = UPSTREAM / "TMessagesProj" / "src" / "main" / "res" / "drawable"
     drawable_dir.mkdir(parents=True, exist_ok=True)
-    write_text(drawable_dir / "mg_icon_developer_hammer.xml", """<?xml version="1.0" encoding="utf-8"?>
+    write_text(drawable_dir / "ic_badge_dev.xml", """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#FFE2A126"
-        android:pathData="M2,19.63L13.43,8.2l-0.71,-0.7 1.42,-1.43L12,3.89c1.2,-1.19 3.09,-1.19 4.27,0l3.6,3.61 -1.42,1.41h2.84l0.71,0.71 -3.55,3.59 -0.71,-0.71V9.62l-1.47,1.42 -0.71,-0.71L4.13,21.76Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M13.84,12.93 L16.53,10.24 L12.99,6.70 L9.24,4.37 L8.46,5.15 L9.60,8.68 Z M9.74,8.82 L3.30,15.26 L3.03,15.71 L3.00,16.25 L3.21,16.78 L3.62,17.19 L4.15,17.40 L4.69,17.37 L5.14,17.10 L11.58,10.66 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.4,15.6 L13.2,17.9 L15.4,20.2 M19.6,15.6 L21.8,17.9 L19.6,20.2 M18.2,15.2 L16.8,20.6" />
 </vector>
 """)
     write_text(ui / "MaterialGramBadges.java", """package org.telegram.ui;
@@ -3535,7 +3542,7 @@ public final class MaterialGramBadges {
 
     private static Drawable getHammerDrawable(Context context) {
         if (hammerDrawable == null) {
-            Drawable drawable = context.getDrawable(org.telegram.messenger.R.drawable.mg_icon_developer_hammer);
+            Drawable drawable = context.getDrawable(org.telegram.messenger.R.drawable.ic_badge_dev);
             if (drawable != null) {
                 hammerDrawable = drawable.mutate();
             }
