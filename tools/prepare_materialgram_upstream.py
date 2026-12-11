@@ -4178,6 +4178,197 @@ public final class MaterialGramGhost {
     print("MaterialGram ghost update was applied.")
 
 
+def patch_materialgram_extras() -> None:
+    """Extras on the ghost page: no ads, no story views.
+
+    * No ads: sponsored messages in channels and bot chats, video ads and the ads in
+      chat search are never requested, so nothing is shown.
+    * No story views: stories can be watched without telling the author. The story is
+      marked as seen on this device only, the server never gets the read/view request.
+    """
+    base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
+    ui = base / "ui"
+
+    # ---- settings getters -------------------------------------------------
+    settings_path = ui / "MaterialGramSettings.java"
+    settings = read_text(settings_path)
+    settings = replace_once(
+        settings,
+        "    private MaterialGramSettings() {\n    }\n",
+        "    private MaterialGramSettings() {\n    }\n"
+        "\n"
+        "    /** Never request or show sponsored messages. Off by default. */\n"
+        "    public static boolean isNoAds() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"no_ads\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setNoAds(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"no_ads\", value).apply();\n"
+        "        }\n"
+        "    }\n"
+        "\n"
+        "    /** Do not tell the author that we watched a story. Off by default. */\n"
+        "    public static boolean isGhostNoStories() {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        return p != null && p.getBoolean(\"ghost_no_stories\", false);\n"
+        "    }\n"
+        "\n"
+        "    public static void setGhostNoStories(boolean value) {\n"
+        "        final SharedPreferences p = prefs();\n"
+        "        if (p != null) {\n"
+        "            p.edit().putBoolean(\"ghost_no_stories\", value).apply();\n"
+        "        }\n"
+        "    }\n",
+        "the extras settings getters"
+    )
+    write_text(settings_path, settings)
+
+    # ---- settings screen rows (ghost page) --------------------------------
+    screen_path = ui / "MaterialGramSettingsActivity.java"
+    screen = read_text(screen_path)
+    screen = replace_once(
+        screen,
+        "    private static final int ROW_GHOST_NO_TYPING = 86;\n",
+        "    private static final int ROW_GHOST_NO_TYPING = 86;\n"
+        "    private static final int ROW_NO_ADS = 87;\n"
+        "    private static final int ROW_GHOST_NO_STORIES = 88;\n",
+        "the extras row ids"
+    )
+    screen = replace_once(
+        screen,
+        "            rows.add(ROW_APPROX_ONLINE);\n            rows.add(ROW_GHOST_INFO);\n",
+        "            rows.add(ROW_APPROX_ONLINE);\n"
+        "            rows.add(ROW_GHOST_NO_STORIES);\n"
+        "            rows.add(ROW_NO_ADS);\n"
+        "            rows.add(ROW_GHOST_INFO);\n",
+        "the extras page rows"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (id == ROW_GHOST_NO_TYPING) {\n"
+        "            MaterialGramSettings.setGhostNoTyping(!MaterialGramSettings.isGhostNoTyping());\n"
+        "            adapter.notifyItemChanged(position);\n",
+        "        } else if (id == ROW_GHOST_NO_TYPING) {\n"
+        "            MaterialGramSettings.setGhostNoTyping(!MaterialGramSettings.isGhostNoTyping());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_NO_ADS) {\n"
+        "            MaterialGramSettings.setNoAds(!MaterialGramSettings.isNoAds());\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_GHOST_NO_STORIES) {\n"
+        "            MaterialGramSettings.setGhostNoStories(!MaterialGramSettings.isGhostNoStories());\n"
+        "            adapter.notifyItemChanged(position);\n",
+        "the extras toggle clicks"
+    )
+    screen = replace_once(
+        screen,
+        "|| id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING || id == ROW_CAT_GHOST",
+        "|| id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING || id == ROW_NO_ADS || id == ROW_GHOST_NO_STORIES || id == ROW_CAT_GHOST",
+        "the extras enabled rows"
+    )
+    screen = replace_once(
+        screen,
+        "|| id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING\n",
+        "|| id == ROW_GHOST_NO_READ || id == ROW_GHOST_NO_TYPING || id == ROW_NO_ADS || id == ROW_GHOST_NO_STORIES\n",
+        "the extras toggle rows"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_GHOST_INFO: info(holder, R.string.MaterialGramGhostInfo); break;\n",
+        "                case ROW_NO_ADS: toggle(holder, position, R.string.MaterialGramNoAds, R.string.MaterialGramNoAdsSub, R.drawable.mg_icon_chats, MaterialGramShapes.CLOVER, MaterialGramSettings.isNoAds()); break;\n"
+        "                case ROW_GHOST_NO_STORIES: toggle(holder, position, R.string.MaterialGramGhostNoStories, R.string.MaterialGramGhostNoStoriesSub, R.drawable.mg_icon_privacy, MaterialGramShapes.COOKIE, MaterialGramSettings.isGhostNoStories()); break;\n"
+        "                case ROW_GHOST_INFO: info(holder, R.string.MaterialGramGhostInfo); break;\n",
+        "the extras row binding"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_GHOST_NO_TYPING:\n                    return TYPE_TOGGLE;\n",
+        "                case ROW_GHOST_NO_TYPING:\n"
+        "                case ROW_NO_ADS:\n"
+        "                case ROW_GHOST_NO_STORIES:\n"
+        "                    return TYPE_TOGGLE;\n",
+        "the extras row view types"
+    )
+    write_text(screen_path, screen)
+
+    # ---- strings ----------------------------------------------------------
+    strings_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "res" / "values" / "strings.xml"
+    strings = read_text(strings_path)
+    for name, value in [
+        ('MaterialGramNoAds', 'Убрать рекламу'),
+        ('MaterialGramNoAdsSub', 'Спонсорские сообщения в каналах и ботах, реклама в видео и в поиске'),
+        ('MaterialGramGhostNoStories', 'Не читать истории'),
+        ('MaterialGramGhostNoStoriesSub', 'Смотреть истории так, чтобы автор не видел тебя в просмотрах'),
+    ]:
+        if f'name="{name}"' not in strings:
+            entry = f'    <string name="{name}">{value}</string>\n'
+            strings = replace_once(strings, "</resources>", entry + "</resources>", f"the {name} string resource")
+    write_text(strings_path, strings)
+
+    # ---- no ads -----------------------------------------------------------
+    controller_path = base / "messenger" / "MessagesController.java"
+    controller = read_text(controller_path)
+    controller = replace_once(
+        controller,
+        "    public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {\n",
+        "    public SponsoredMessagesInfo getSponsoredMessages(long dialogId) {\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isNoAds()) {\n"
+        "            return null;\n"
+        "        }\n",
+        "the sponsored messages request"
+    )
+    write_text(controller_path, controller)
+
+    video_ads_path = base / "messenger" / "video" / "VideoAds.java"
+    video_ads = read_text(video_ads_path)
+    video_ads = replace_once(
+        video_ads,
+        "        if (loading || loaded) return;\n",
+        "        if (loading || loaded) return;\n"
+        "        if (org.telegram.ui.MaterialGramSettings.isNoAds()) return;\n",
+        "the video ads request"
+    )
+    write_text(video_ads_path, video_ads)
+
+    search_path = ui / "Adapters" / "DialogsSearchAdapter.java"
+    search = read_text(search_path)
+    search = replace_once(
+        search,
+        "            if (query == null || query.length() < 4 || UserConfig.getInstance(currentAccount).isPremium()",
+        "            if (query == null || query.length() < 4 || org.telegram.ui.MaterialGramSettings.isNoAds() || UserConfig.getInstance(currentAccount).isPremium()",
+        "the search ads request"
+    )
+    write_text(search_path, search)
+
+    # ---- no story views ---------------------------------------------------
+    stories_path = ui / "Stories" / "StoriesController.java"
+    stories = read_text(stories_path)
+    stories = replace_once(
+        stories,
+        "            req.max_id = storyItem.id;\n"
+        "            ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);\n",
+        "            req.max_id = storyItem.id;\n"
+        "            if (!org.telegram.ui.MaterialGramSettings.isGhostNoStories()) {\n"
+        "                ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);\n"
+        "            }\n",
+        "the story read request"
+    )
+    stories = replace_once(
+        stories,
+        "            req.id.add(storyId);\n"
+        "            ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {});\n",
+        "            req.id.add(storyId);\n"
+        "            if (!org.telegram.ui.MaterialGramSettings.isGhostNoStories()) {\n"
+        "                ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {});\n"
+        "            }\n",
+        "the story view request"
+    )
+    write_text(stories_path, stories)
+    print("MaterialGram extras (no ads, no story views) were applied.")
+
+
 def main() -> None:
     if not UPSTREAM.is_dir():
         fail("Telegram submodule is not checked out. Use actions/checkout with submodules: recursive.")
@@ -4325,6 +4516,7 @@ def main() -> None:
     patch_materialgram_mini_avatars()
     patch_materialgram_badges()
     patch_materialgram_ghost()
+    patch_materialgram_extras()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
