@@ -4369,6 +4369,355 @@ def patch_materialgram_extras() -> None:
     print("MaterialGram extras (no ads, no story views) were applied.")
 
 
+def patch_materialgram_performance() -> None:
+    """Speed-ups that are always on, plus the "weak device" mode.
+
+    Always on:
+    * MaterialGramSettings keeps its SharedPreferences object instead of asking the
+      Context for it on every single read (these reads happen while drawing and scrolling).
+    * Non-circle avatar shapes: the outline is built once per shape and only moved/scaled
+      per draw. Before, 360 path points were computed (and sent to native code one by one)
+      for every avatar on every frame.
+    * Badges: cells without a badge no longer create objects or touch state while drawing.
+    * Start-up: no network stack for empty account slots, no billing connection (billing is
+      switched off in this fork) and no pre-started widget engine process.
+
+    Weak device mode (Settings -> Main): Telegram's own low-end paths (performance class LOW and
+    the low lite-mode preset), shaped avatars, mini avatars and the animated voice style are off.
+    What was set before is remembered and restored when the mode is switched off.
+    """
+    base = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram"
+    ui = base / "ui"
+
+    # ---- settings: cached preferences and the weak device flag -------------
+    settings_path = ui / "MaterialGramSettings.java"
+    settings = read_text(settings_path)
+    settings = replace_once(
+        settings,
+        """    private static SharedPreferences prefs() {
+        final Context context = ApplicationLoader.applicationContext;
+        return context == null ? null : context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+    }
+""",
+        """    private static SharedPreferences prefs() {
+        final SharedPreferences cached = cachedPrefs;
+        if (cached != null) {
+            return cached;
+        }
+        final Context context = ApplicationLoader.applicationContext;
+        if (context == null) {
+            return null;
+        }
+        final SharedPreferences fresh = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        cachedPrefs = fresh;
+        return fresh;
+    }
+""",
+        "the settings preferences access"
+    )
+    settings = replace_once(
+        settings,
+        "    private static volatile int cachedAvatarShape = -1;\n",
+        """    private static volatile int cachedAvatarShape = -1;
+    private static volatile SharedPreferences cachedPrefs;
+    private static volatile int cachedLowEnd = -1;
+
+    /** Weak device mode: lighter effects, no shaped or mini avatars, no animated voice style. Off by default. */
+    public static boolean isLowEnd() {
+        final int cached = cachedLowEnd;
+        if (cached >= 0) {
+            return cached == 1;
+        }
+        final SharedPreferences p = prefs();
+        if (p == null) {
+            return false;
+        }
+        final boolean value = p.getBoolean("low_end", false);
+        cachedLowEnd = value ? 1 : 0;
+        return value;
+    }
+
+    public static void setLowEnd(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            cachedLowEnd = value ? 1 : 0;
+            p.edit().putBoolean("low_end", value).apply();
+        }
+    }
+""",
+        "the weak device setting"
+    )
+    settings = replace_once(
+        settings,
+        "    public static int getAvatarShape() {\n        final int cached = cachedAvatarShape;\n",
+        "    public static int getAvatarShape() {\n        if (isLowEnd()) {\n            return MaterialGramShapes.CIRCLE;\n        }\n        final int cached = cachedAvatarShape;\n",
+        "the avatar shape getter"
+    )
+    settings = replace_once(
+        settings,
+        "        return p != null && p.getBoolean(KEY_MINI_AVATARS, false);",
+        "        return p != null && !isLowEnd() && p.getBoolean(KEY_MINI_AVATARS, false);",
+        "the mini avatars getter"
+    )
+    settings = replace_once(
+        settings,
+        "        return p != null && p.getBoolean(KEY_MATERIAL_VOICE, false);",
+        "        return p != null && !isLowEnd() && p.getBoolean(KEY_MATERIAL_VOICE, false);",
+        "the material voice getter"
+    )
+    write_text(settings_path, settings)
+
+    # ---- weak device helper: Telegram's own low-end paths -------------------
+    write_text(ui / "MaterialGramPerformance.java", """package org.telegram.ui;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.LiteMode;
+import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
+
+/** Weak device mode helper owned by the MaterialGram fork. Remembers what it changed and puts it back. */
+public final class MaterialGramPerformance {
+    private static final String PREFS = "materialgram_perf";
+
+    private MaterialGramPerformance() {
+    }
+
+    public static void apply(boolean enable) {
+        try {
+            final Context context = ApplicationLoader.applicationContext;
+            if (context == null) {
+                return;
+            }
+            final SharedPreferences mine = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            final SharedPreferences main = MessagesController.getGlobalMainSettings();
+            if (enable) {
+                if (!mine.getBoolean("saved", false)) {
+                    mine.edit()
+                            .putBoolean("saved", true)
+                            .putInt("prev_class", main.getInt("overrideDevicePerformanceClass", -1))
+                            .putInt("prev_lite", LiteMode.getValue(true))
+                            .apply();
+                }
+                SharedConfig.overrideDevicePerformanceClass(SharedConfig.PERFORMANCE_CLASS_LOW);
+                LiteMode.setAllFlags(LiteMode.PRESET_LOW);
+            } else if (mine.getBoolean("saved", false)) {
+                SharedConfig.overrideDevicePerformanceClass(mine.getInt("prev_class", -1));
+                LiteMode.setAllFlags(mine.getInt("prev_lite", LiteMode.PRESET_HIGH));
+                mine.edit().clear().apply();
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+}
+""")
+
+    # ---- settings screen: the toggle on the Main page -----------------------
+    screen_path = ui / "MaterialGramSettingsActivity.java"
+    screen = read_text(screen_path)
+    screen = replace_once(
+        screen,
+        "    private static final int ROW_FULL_NUMBERS = 70;\n",
+        "    private static final int ROW_FULL_NUMBERS = 70;\n    private static final int ROW_LOW_END = 89;\n",
+        "the weak device row id"
+    )
+    screen = replace_once(
+        screen,
+        "            rows.add(ROW_FULL_NUMBERS);\n",
+        "            rows.add(ROW_LOW_END);\n            rows.add(ROW_FULL_NUMBERS);\n",
+        "the weak device page row"
+    )
+    screen = replace_once(
+        screen,
+        "        } else if (id == ROW_FULL_NUMBERS) {\n",
+        "        } else if (id == ROW_LOW_END) {\n"
+        "            final boolean lowEnd = !MaterialGramSettings.isLowEnd();\n"
+        "            MaterialGramSettings.setLowEnd(lowEnd);\n"
+        "            MaterialGramPerformance.apply(lowEnd);\n"
+        "            adapter.notifyItemChanged(position);\n"
+        "        } else if (id == ROW_FULL_NUMBERS) {\n",
+        "the weak device toggle click"
+    )
+    screen = replace_once(
+        screen,
+        "|| id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN",
+        "|| id == ROW_LOW_END || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN",
+        "the weak device enabled row"
+    )
+    screen = replace_once(
+        screen,
+        "                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;\n",
+        "                    || id == ROW_LOW_END || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;\n",
+        "the weak device toggle row"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_FULL_NUMBERS: toggle(holder, position, R.string.MaterialGramFullNumbers,",
+        "                case ROW_LOW_END: toggle(holder, position, R.string.MaterialGramLowEnd, R.string.MaterialGramLowEndSub, R.drawable.mg_icon_source, MaterialGramShapes.SUN, MaterialGramSettings.isLowEnd()); break;\n"
+        "                case ROW_FULL_NUMBERS: toggle(holder, position, R.string.MaterialGramFullNumbers,",
+        "the weak device row binding"
+    )
+    screen = replace_once(
+        screen,
+        "                case ROW_FULL_NUMBERS:\n                case ROW_SECONDS_TIME:\n",
+        "                case ROW_LOW_END:\n                case ROW_FULL_NUMBERS:\n                case ROW_SECONDS_TIME:\n",
+        "the weak device row view type"
+    )
+    write_text(screen_path, screen)
+
+    strings_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "res" / "values" / "strings.xml"
+    strings = read_text(strings_path)
+    for name, value in [
+        ('MaterialGramLowEnd', 'Слабое устройство'),
+        ('MaterialGramLowEndSub', 'Меньше анимаций и эффектов, без фигурных и мини-аватарок. Для полного эффекта перезапусти приложение'),
+    ]:
+        if f'name="{name}"' not in strings:
+            entry = f'    <string name="{name}">{value}</string>\n'
+            strings = replace_once(strings, "</resources>", entry + "</resources>", f"the {name} string resource")
+    write_text(strings_path, strings)
+
+    # ---- avatar shapes: build each outline once ------------------------------
+    shapes_path = ui / "MaterialGramShapes.java"
+    shapes = read_text(shapes_path)
+    shapes = replace_once(
+        shapes,
+        "    public static void fillPath(Path out, int shape, float left, float top, float size) {\n        out.reset();\n",
+        """    private static final Path[] UNIT_PATHS = new Path[COUNT];
+    private static final ThreadLocal<android.graphics.Matrix> PATH_MATRIX = new ThreadLocal<android.graphics.Matrix>() {
+        @Override
+        protected android.graphics.Matrix initialValue() {
+            return new android.graphics.Matrix();
+        }
+    };
+
+    /** Same as before, but the complex shapes are built once at size 1 and then only moved and scaled. */
+    public static void fillPath(Path out, int shape, float left, float top, float size) {
+        if (shape == CIRCLE || shape == ROUNDED || shape == SQUARE || shape < 0 || shape >= COUNT) {
+            buildPath(out, shape, left, top, size);
+            return;
+        }
+        final Path unit;
+        synchronized (UNIT_PATHS) {
+            Path cached = UNIT_PATHS[shape];
+            if (cached == null) {
+                cached = new Path();
+                buildPath(cached, shape, 0f, 0f, 1f);
+                UNIT_PATHS[shape] = cached;
+            }
+            unit = cached;
+        }
+        final android.graphics.Matrix matrix = PATH_MATRIX.get();
+        matrix.setScale(size, size);
+        matrix.postTranslate(left, top);
+        out.reset();
+        unit.transform(matrix, out);
+    }
+
+    private static void buildPath(Path out, int shape, float left, float top, float size) {
+        out.reset();
+""",
+        "the avatar shape outline"
+    )
+    shapes = replace_once(shapes, "        final int steps = 360;\n", "        final int steps = 240;\n", "the shape smoothness")
+    write_text(shapes_path, shapes)
+
+    # ---- badges: nothing to allocate for cells without a badge ---------------
+    badges_path = ui / "MaterialGramBadges.java"
+    badges = read_text(badges_path)
+    badges = replace_once(
+        badges,
+        """        lastCell = new WeakReference<>(cell);
+        loadCache(context);
+        refresh(context);
+
+        BadgeTouchState touchState;
+""",
+        """        final WeakReference<View> previousCell = lastCell;
+        if (previousCell == null || previousCell.get() != cell) {
+            lastCell = new WeakReference<>(cell);
+        }
+        loadCache(context);
+        refresh(context);
+
+        if (!developers.contains(userId) && !supporters.contains(userId)) {
+            synchronized (TOUCH_STATES) {
+                final BadgeTouchState stale = TOUCH_STATES.get(cell);
+                if (stale != null) {
+                    stale.bounds.setEmpty();
+                    stale.pressed = false;
+                }
+            }
+            return;
+        }
+
+        BadgeTouchState touchState;
+""",
+        "the badge drawing"
+    )
+    write_text(badges_path, badges)
+
+    # ---- start-up ---------------------------------------------------------------
+    loader_path = base / "messenger" / "ApplicationLoader.java"
+    loader = read_text(loader_path)
+    loader = replace_once(
+        loader,
+        """                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                        ConnectionsManager.getInstance(a).checkConnection();
+""",
+        """                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                        if (a != 0 && !UserConfig.getInstance(a).isClientActivated()) {
+                            continue;
+                        }
+                        ConnectionsManager.getInstance(a).checkConnection();
+""",
+        "the network change loop"
+    )
+    loader = replace_once(
+        loader,
+        """            UserConfig.getInstance(a).loadConfig();
+            MessagesController.getInstance(a);
+""",
+        """            UserConfig.getInstance(a).loadConfig();
+            if (a != 0 && !UserConfig.getInstance(a).isClientActivated()) {
+                continue; // MaterialGram: no network stack for empty account slots
+            }
+            MessagesController.getInstance(a);
+""",
+        "the account start-up loop"
+    )
+    loader = replace_once(
+        loader,
+        """        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+            ContactsController.getInstance(a).checkAppAccount();
+""",
+        """        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) { //TODO improve account
+            if (a != 0 && !UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            ContactsController.getInstance(a).checkAppAccount();
+""",
+        "the account sync loop"
+    )
+    loader = replace_once(
+        loader,
+        "        BillingController.getInstance().startConnection();\n",
+        "        if (!BuildVars.IS_BILLING_UNAVAILABLE) {\n            BillingController.getInstance().startConnection();\n        }\n",
+        "the billing start-up"
+    )
+    loader = replace_once(
+        loader,
+        """        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
+                () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
+""",
+        "        // MaterialGram: the widget engine process starts when a widget needs it, not at every launch.\n",
+        "the widget engine pre-start"
+    )
+    write_text(loader_path, loader)
+    print("MaterialGram performance patch was applied.")
+
+
 def main() -> None:
     if not UPSTREAM.is_dir():
         fail("Telegram submodule is not checked out. Use actions/checkout with submodules: recursive.")
@@ -4517,6 +4866,7 @@ def main() -> None:
     patch_materialgram_badges()
     patch_materialgram_ghost()
     patch_materialgram_extras()
+    patch_materialgram_performance()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
