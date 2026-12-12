@@ -127,6 +127,12 @@ public final class MaterialGramSettings {
     private static final String KEY_NO_TAIL = "no_tail";
     private static final String KEY_HIDE_SHARE = "hide_share";
     private static final String KEY_SCREENSHOT_MODE = "screenshot_mode";
+    private static final String KEY_AMOLED = "amoled_theme";
+    private static volatile int cachedAmoled = -1;
+    private static final String KEY_STICKER_SIZE = "sticker_size";
+    private static volatile int cachedStickerSize = -1;
+    private static final String KEY_SEEK_SECONDS = "seek_seconds";
+    private static volatile int cachedSeekSeconds = -1;
     private static volatile int cachedAvatarShape = -1;
 
     private MaterialGramSettings() {
@@ -172,6 +178,105 @@ public final class MaterialGramSettings {
         final SharedPreferences p = prefs();
         if (p != null) {
             p.edit().putBoolean(KEY_SCREENSHOT_MODE, enabled).apply();
+        }
+    }
+
+    private static final int[] SEEK_OPTIONS = {5, 10, 15, 30};
+
+    /** Seconds to jump on a double tap in the video viewer: 5, 10, 15 or 30. Telegram's own value is 10. */
+    public static int getSeekSeconds() {
+        final int cached = cachedSeekSeconds;
+        if (cached > 0) {
+            return cached;
+        }
+        final SharedPreferences p = prefs();
+        if (p == null) {
+            return 10;
+        }
+        final int value = p.getInt(KEY_SEEK_SECONDS, 10);
+        int safe = 10;
+        for (int option : SEEK_OPTIONS) {
+            if (option == value) {
+                safe = value;
+            }
+        }
+        cachedSeekSeconds = safe;
+        return safe;
+    }
+
+    public static int getSeekMillis() {
+        return getSeekSeconds() * 1000;
+    }
+
+    /** Moves to the next option: 5, 10, 15, 30 and back to 5. */
+    public static void cycleSeekSeconds() {
+        final SharedPreferences p = prefs();
+        if (p == null) {
+            return;
+        }
+        final int current = getSeekSeconds();
+        int next = SEEK_OPTIONS[0];
+        for (int i = 0; i < SEEK_OPTIONS.length - 1; i++) {
+            if (SEEK_OPTIONS[i] == current) {
+                next = SEEK_OPTIONS[i + 1];
+            }
+        }
+        cachedSeekSeconds = next;
+        p.edit().putInt(KEY_SEEK_SECONDS, next).apply();
+    }
+
+    /** Sticker size from 4 to 16. 10 is Telegram's own size (half of the screen width). */
+    public static int getStickerSize() {
+        final int cached = cachedStickerSize;
+        if (cached >= 0) {
+            return cached;
+        }
+        final SharedPreferences p = prefs();
+        if (p == null) {
+            return 10;
+        }
+        final int value = Math.max(4, Math.min(16, p.getInt(KEY_STICKER_SIZE, 10)));
+        cachedStickerSize = value;
+        return value;
+    }
+
+    public static void setStickerSize(int value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            final int safe = Math.max(4, Math.min(16, value));
+            cachedStickerSize = safe;
+            p.edit().putInt(KEY_STICKER_SIZE, safe).apply();
+        }
+    }
+
+    /** 1.0 at the default size. Animated emoji and dice keep their own size. */
+    public static float getStickerMultiplier(org.telegram.messenger.MessageObject message) {
+        if (message != null && (message.isAnimatedEmoji() || message.isDice())) {
+            return 1f;
+        }
+        return getStickerSize() / 10f;
+    }
+
+    /** Pure black backgrounds in the dark theme (for AMOLED screens). Off by default. */
+    public static boolean isAmoled() {
+        final int cached = cachedAmoled;
+        if (cached >= 0) {
+            return cached == 1;
+        }
+        final SharedPreferences p = prefs();
+        if (p == null) {
+            return false;
+        }
+        final boolean value = p.getBoolean(KEY_AMOLED, false);
+        cachedAmoled = value ? 1 : 0;
+        return value;
+    }
+
+    public static void setAmoled(boolean value) {
+        final SharedPreferences p = prefs();
+        if (p != null) {
+            cachedAmoled = value ? 1 : 0;
+            p.edit().putBoolean(KEY_AMOLED, value).apply();
         }
     }
 
@@ -587,6 +692,230 @@ public final class MaterialGramPrivacy {
             return username;
         }
         return "\u2022\u2022\u2022\u2022\u2022\u2022";
+    }
+}
+""")
+
+    # Pure black backgrounds for AMOLED screens: only dark colours of a few background keys are touched.
+    write_text(ui_root / "MaterialGramAmoled.java", """package org.telegram.ui;
+
+import androidx.core.graphics.ColorUtils;
+
+import org.telegram.ui.ActionBar.Theme;
+
+import java.lang.reflect.Field;
+
+public final class MaterialGramAmoled {
+    // Looked up by name, so a key missing in some Telegram version is simply skipped.
+    private static final String[] BLACK_KEYS = {
+        "key_windowBackgroundWhite",
+        "key_windowBackgroundGray",
+        "key_actionBarDefault",
+        "key_chats_menuBackground",
+        "key_dialogBackground",
+        "key_dialogBackgroundGray",
+        "key_actionBarDefaultSubmenuBackground",
+        "key_chat_messagePanelBackground",
+        "key_chat_emojiPanelBackground",
+        "key_graySection"
+    };
+    private static volatile boolean[] mask;
+
+    private MaterialGramAmoled() {
+    }
+
+    private static boolean[] buildMask() {
+        final boolean[] result = new boolean[8192];
+        for (String name : BLACK_KEYS) {
+            try {
+                final Field field = Theme.class.getField(name);
+                final int key = field.getInt(null);
+                if (key >= 0 && key < result.length) {
+                    result[key] = true;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return result;
+    }
+
+    /** Called with every colour Theme returns: dark backgrounds become pure black, everything else is untouched. */
+    public static int apply(int key, int color) {
+        if (!MaterialGramSettings.isAmoled()) {
+            return color;
+        }
+        boolean[] m = mask;
+        if (m == null) {
+            m = buildMask();
+            mask = m;
+        }
+        if (key < 0 || key >= m.length || !m[key]) {
+            return color;
+        }
+        if (((color >>> 24) & 0xFF) < 0xF0) {
+            return color;
+        }
+        return ColorUtils.calculateLuminance(color) < 0.2 ? 0xFF000000 : color;
+    }
+}
+""")
+
+    # Slider with a live preview square: sticker size in the chat settings.
+    write_text(ui_root / "MaterialGramSliderCell.java", """package org.telegram.ui;
+
+import static org.telegram.messenger.AndroidUtilities.dp;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import androidx.core.graphics.ColorUtils;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.LocaleController;
+import org.telegram.messenger.R;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.LayoutHelper;
+
+public class MaterialGramSliderCell extends FrameLayout {
+    public interface Listener {
+        void onValueChanged(int value);
+    }
+
+    public static final int MIN = 4;
+    public static final int MAX = 16;
+
+    private final TextView titleView;
+    private final TextView valueView;
+    private final TextView minView;
+    private final TextView maxView;
+    private final SeekBar seekBar;
+    private final PreviewView preview;
+    private Listener listener;
+    private int value = 10;
+
+    public MaterialGramSliderCell(Context context) {
+        super(context);
+
+        titleView = new TextView(context);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        titleView.setTypeface(AndroidUtilities.bold());
+        titleView.setText(LocaleController.getString(R.string.MaterialGramStickerSize));
+        addView(titleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 21, 16, 80, 0));
+
+        valueView = new TextView(context);
+        valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        valueView.setTypeface(AndroidUtilities.bold());
+        addView(valueView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT, 0, 16, 21, 0));
+
+        preview = new PreviewView(context);
+        addView(preview, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 150, Gravity.TOP, 0, 46, 0, 0));
+
+        seekBar = new SeekBar(context);
+        seekBar.setMax(MAX - MIN);
+        seekBar.setPadding(dp(21), 0, dp(21), 0);
+        seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value = MIN + progress;
+                valueView.setText(String.valueOf(value));
+                preview.invalidate();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                if (listener != null) {
+                    listener.onValueChanged(value);
+                }
+            }
+        });
+        addView(seekBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 40, Gravity.TOP, 0, 200, 0, 0));
+
+        minView = new TextView(context);
+        minView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        minView.setText(LocaleController.getString(R.string.MaterialGramStickerSmall));
+        addView(minView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT, 21, 242, 0, 0));
+
+        maxView = new TextView(context);
+        maxView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        maxView.setText(LocaleController.getString(R.string.MaterialGramStickerBig));
+        addView(maxView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT, 0, 242, 21, 0));
+
+        updateColors();
+    }
+
+    public void setListener(Listener listener) {
+        this.listener = listener;
+    }
+
+    public void setValue(int newValue) {
+        value = Math.max(MIN, Math.min(MAX, newValue));
+        seekBar.setProgress(value - MIN);
+        valueView.setText(String.valueOf(value));
+        preview.invalidate();
+    }
+
+    public void updateColors() {
+        final int accent = Theme.getColor(Theme.key_featuredStickers_addButton);
+        final int gray = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2);
+        titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        valueView.setTextColor(accent);
+        minView.setTextColor(gray);
+        maxView.setTextColor(gray);
+        seekBar.setProgressTintList(ColorStateList.valueOf(accent));
+        seekBar.setThumbTintList(ColorStateList.valueOf(accent));
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(ColorUtils.setAlphaComponent(gray, 70)));
+        preview.invalidate();
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(272), MeasureSpec.EXACTLY));
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        updateColors();
+    }
+
+    /** A square that grows and shrinks with the slider, so the change is visible right away. */
+    private class PreviewView extends View {
+        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+
+        PreviewView(Context context) {
+            super(context);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTypeface(AndroidUtilities.bold());
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            final int accent = Theme.getColor(Theme.key_featuredStickers_addButton);
+            final float side = dp(142) * value / (float) MAX;
+            final float cx = getWidth() / 2f;
+            final float cy = getHeight() / 2f;
+            rect.set(cx - side / 2f, cy - side / 2f, cx + side / 2f, cy + side / 2f);
+            fill.setColor(ColorUtils.setAlphaComponent(accent, 46));
+            canvas.drawRoundRect(rect, side * 0.2f, side * 0.2f, fill);
+            text.setColor(accent);
+            text.setTextSize(Math.max(dp(14), side * 0.3f));
+            canvas.drawText(String.valueOf(value), cx, cy + text.getTextSize() * 0.35f, text);
+        }
     }
 }
 """)
@@ -1255,6 +1584,7 @@ public class MaterialGramCategoryCell extends FrameLayout {
     private final BadgeView badge;
     private final TextView titleView;
     private final TextView valueView;
+    private final android.widget.LinearLayout textColumn;
     private final Paint dividerPaint = new Paint();
     private boolean divider;
     private boolean chevron;
@@ -1272,40 +1602,37 @@ public class MaterialGramCategoryCell extends FrameLayout {
         badge = new BadgeView(context);
         addView(badge, LayoutHelper.createFrame(44, 44, Gravity.LEFT | Gravity.CENTER_VERTICAL, 18, 0, 0, 0));
 
+        // Title and subtitle live in one column: long texts wrap (title up to 2 lines, subtitle up to 3)
+        // and end with an ellipsis instead of running under the switch.
         titleView = new TextView(context);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-        titleView.setSingleLine(true);
-        addView(titleView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 78, 0, 110, 0));
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
 
         valueView = new TextView(context);
-        valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        valueView.setSingleLine(true);
-        addView(valueView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 20, 0));
+        valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        valueView.setMaxLines(3);
+        valueView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
+        textColumn = new android.widget.LinearLayout(context);
+        textColumn.setOrientation(android.widget.LinearLayout.VERTICAL);
+        textColumn.addView(titleView, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        final android.widget.LinearLayout.LayoutParams valueLp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        valueLp.topMargin = dp(2);
+        textColumn.addView(valueView, valueLp);
+        addView(textColumn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 78, 8, 50, 8));
     }
 
     public void set(String title, String value, int iconRes, int shape, boolean chevron, boolean divider) {
         titleView.setText(title);
         final boolean hasValue = value != null && !value.isEmpty();
         valueView.setText(hasValue ? value : "");
-        final FrameLayout.LayoutParams titleParams = (FrameLayout.LayoutParams) titleView.getLayoutParams();
-        final FrameLayout.LayoutParams valueParams = (FrameLayout.LayoutParams) valueView.getLayoutParams();
-        final int rightMargin = toggleMode ? dp(84) : dp(50);
-        if (hasValue) {
-            titleParams.gravity = Gravity.LEFT | Gravity.TOP;
-            titleParams.topMargin = dp(11);
-            titleParams.rightMargin = rightMargin;
-            valueParams.gravity = Gravity.LEFT | Gravity.TOP;
-            valueParams.leftMargin = dp(78);
-            valueParams.topMargin = dp(36);
-            valueParams.rightMargin = rightMargin;
-            valueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        } else {
-            titleParams.gravity = Gravity.LEFT | Gravity.CENTER_VERTICAL;
-            titleParams.topMargin = 0;
-            titleParams.rightMargin = rightMargin;
-        }
-        titleView.setLayoutParams(titleParams);
-        valueView.setLayoutParams(valueParams);
+        valueView.setVisibility(hasValue ? View.VISIBLE : View.GONE);
+        final FrameLayout.LayoutParams columnParams = (FrameLayout.LayoutParams) textColumn.getLayoutParams();
+        columnParams.rightMargin = toggleMode ? dp(84) : dp(50);
+        textColumn.setLayoutParams(columnParams);
         this.divider = divider;
         this.chevron = chevron;
         badge.set(iconRes, shape);
@@ -1347,7 +1674,10 @@ public class MaterialGramCategoryCell extends FrameLayout {
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(dp(64), MeasureSpec.EXACTLY));
+        // At least 64dp, taller when the text wraps onto more lines.
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        final int needed = Math.max(dp(64), getMeasuredHeight());
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(needed, MeasureSpec.EXACTLY));
     }
 
     @Override
@@ -1573,6 +1903,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     private static final int TYPE_CATEGORY = 5;
     private static final int TYPE_HUB = 6;
     private static final int TYPE_RESTART = 7;
+    private static final int TYPE_SLIDER = 8;
 
     // Row ids. To add a setting: add an id, put it into a page in updateRows(), handle it in the adapter.
     private static final int ROW_HUB = 1;
@@ -1610,6 +1941,11 @@ public class MaterialGramSettingsActivity extends BaseFragment {
     private static final int ROW_INPUT_INFO = 22;
     private static final int ROW_PRIVACY_TOGGLE = 30;
     private static final int ROW_PRIVACY_INFO = 31;
+    private static final int ROW_AMOLED_TOGGLE = 80;
+    private static final int ROW_AMOLED_INFO = 81;
+    private static final int ROW_STICKER_SIZE = 90;
+    private static final int ROW_STICKER_INFO = 91;
+    private static final int ROW_SEEK_DURATION = 92;
 
     private final int page;
     private final ArrayList<Integer> rows = new ArrayList<>();
@@ -1640,7 +1976,11 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             rows.add(ROW_COLOR_HEADER);
             rows.add(ROW_COLOR_PICKER);
             rows.add(ROW_COLOR_INFO);
+            rows.add(ROW_AMOLED_TOGGLE);
+            rows.add(ROW_AMOLED_INFO);
         } else if (page == PAGE_CHATS) {
+            rows.add(ROW_STICKER_SIZE);
+            rows.add(ROW_STICKER_INFO);
             rows.add(ROW_INPUT_TOGGLE);
             rows.add(ROW_VOICE_TOGGLE);
             rows.add(ROW_HIDE_SENDAS);
@@ -1654,6 +1994,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             rows.add(ROW_FULL_NUMBERS);
             rows.add(ROW_SECONDS_TIME);
             rows.add(ROW_NO_NOTIF_DELAY);
+            rows.add(ROW_SEEK_DURATION);
             rows.add(ROW_MAIN_INFO);
         } else if (page == PAGE_CHATLIST) {
             rows.add(ROW_HIDE_FAB);
@@ -1753,6 +2094,12 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         } else if (id == ROW_VOICE_TOGGLE) {
             MaterialGramSettings.setMaterialVoiceEnabled(!MaterialGramSettings.isMaterialVoiceEnabled());
             adapter.notifyItemChanged(position);
+        } else if (id == ROW_SEEK_DURATION) {
+            MaterialGramSettings.cycleSeekSeconds();
+            adapter.notifyItemChanged(position);
+        } else if (id == ROW_AMOLED_TOGGLE) {
+            MaterialGramSettings.setAmoled(!MaterialGramSettings.isAmoled());
+            needsRestart(position);
         } else if (id == ROW_FULL_NUMBERS) {
             MaterialGramSettings.setFullNumbers(!MaterialGramSettings.isFullNumbers());
             adapter.notifyItemChanged(position);
@@ -1844,8 +2191,8 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             }
             final int id = rows.get(position);
             return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
-                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_MINI_AVATARS || id == ROW_HIDE_SENDAS || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE
-                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_CAT_MAIN || id == ROW_CAT_CHATLIST || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
+                    || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_MINI_AVATARS || id == ROW_HIDE_SENDAS || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE || id == ROW_AMOLED_TOGGLE
+                    || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY || id == ROW_SEEK_DURATION || id == ROW_CAT_MAIN || id == ROW_CAT_CHATLIST || id == ROW_CAT_APPEARANCE || id == ROW_CAT_CHATS || id == ROW_CAT_PRIVACY || id == ROW_LINK_SOURCE;
         }
 
         @NonNull
@@ -1859,6 +2206,10 @@ public class MaterialGramSettingsActivity extends BaseFragment {
             } else if (viewType == TYPE_RESTART) {
                 final MaterialGramRestartCell cell = new MaterialGramRestartCell(context);
                 cell.setListener(MaterialGramRestart::restart);
+                view = cell;
+            } else if (viewType == TYPE_SLIDER) {
+                final MaterialGramSliderCell cell = new MaterialGramSliderCell(context);
+                cell.setListener(value -> MaterialGramSettings.setStickerSize(value));
                 view = cell;
             } else if (viewType == TYPE_HUB) {
                 view = new MaterialGramHubHeaderCell(context);
@@ -1885,7 +2236,7 @@ public class MaterialGramSettingsActivity extends BaseFragment {
         private boolean isToggleRow(int id) {
             return id == ROW_NAV_TOGGLE || id == ROW_INPUT_TOGGLE || id == ROW_VOICE_TOGGLE || id == ROW_PRIVACY_TOGGLE
                     || id == ROW_HIDE_FAB || id == ROW_HIDE_STORIES || id == ROW_MINI_AVATARS || id == ROW_HIDE_SENDAS
-                    || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE
+                    || id == ROW_NO_TAIL || id == ROW_HIDE_SHARE || id == ROW_AMOLED_TOGGLE
                     || id == ROW_FULL_NUMBERS || id == ROW_SECONDS_TIME || id == ROW_NO_NOTIF_DELAY;
         }
 
@@ -1936,6 +2287,17 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_NAV_INFO: info(holder, R.string.MaterialGramNavigationInfo); break;
                 case ROW_AVATAR_INFO: info(holder, R.string.MaterialGramAvatarsInfo); break;
                 case ROW_COLOR_INFO: info(holder, R.string.MaterialGramColorInfo); break;
+                case ROW_AMOLED_TOGGLE: toggle(holder, position, R.string.MaterialGramAmoled, R.string.MaterialGramAmoledSub, R.drawable.mg_icon_appearance, MaterialGramShapes.BURST, MaterialGramSettings.isAmoled()); break;
+                case ROW_AMOLED_INFO: info(holder, R.string.MaterialGramAmoledInfo); break;
+                case ROW_STICKER_INFO: info(holder, R.string.MaterialGramStickerInfo); break;
+                case ROW_SEEK_DURATION:
+                    ((MaterialGramCategoryCell) holder.itemView).set(LocaleController.getString(R.string.MaterialGramSeekDuration),
+                            MaterialGramSettings.getSeekSeconds() + " " + LocaleController.getString(R.string.MaterialGramSeekSec),
+                            R.drawable.mg_icon_source, MaterialGramShapes.SUN, false, false);
+                    break;
+                case ROW_STICKER_SIZE:
+                    ((MaterialGramSliderCell) holder.itemView).setValue(MaterialGramSettings.getStickerSize());
+                    break;
                 case ROW_INPUT_INFO: info(holder, R.string.MaterialGramInputInfo); break;
                 case ROW_PRIVACY_INFO: info(holder, R.string.MaterialGramPrivacyInfo); break;
                 case ROW_AVATAR_SHAPES:
@@ -1986,9 +2348,12 @@ public class MaterialGramSettingsActivity extends BaseFragment {
                 case ROW_FULL_NUMBERS:
                 case ROW_SECONDS_TIME:
                 case ROW_NO_NOTIF_DELAY:
+                case ROW_AMOLED_TOGGLE:
                     return TYPE_TOGGLE;
                 case ROW_AVATAR_SHAPES: return TYPE_SHAPES;
+                case ROW_STICKER_SIZE: return TYPE_SLIDER;
                 case ROW_COLOR_PICKER: return TYPE_COLORS;
+                case ROW_SEEK_DURATION:
                 case ROW_CAT_MAIN:
                 case ROW_CAT_CHATLIST:
                 case ROW_CAT_APPEARANCE:
@@ -2564,6 +2929,16 @@ public interface MainTabsActivityController {
         ('MaterialGramPrivacySub', 'Прячет номер и юзернейм на экране'),
         ('MaterialGramHideFab', 'Скрыть кнопку создания чата'),
         ('MaterialGramHideFabSub', 'Убирает круглую кнопку в списке чатов'),
+        ('MaterialGramAmoled', 'AMOLED-тема'),
+        ('MaterialGramAmoledSub', 'Чисто чёрный фон в тёмной теме'),
+        ('MaterialGramJumpToStart', 'В начало'),
+        ('MaterialGramStickerSize', 'Размер стикеров'),
+        ('MaterialGramStickerSmall', 'Маленький'),
+        ('MaterialGramStickerBig', 'Большой'),
+        ('MaterialGramSeekDuration', 'Перемотка двойным нажатием'),
+        ('MaterialGramSeekSec', 'сек.'),
+        ('MaterialGramStickerInfo', 'Размер стикеров в чатах. Обычный размер Telegram: 10. Новое значение применится, когда откроешь чат заново. Анимированные эмодзи не меняются.'),
+        ('MaterialGramAmoledInfo', 'Работает, когда включена тёмная тема: фон списков, настроек и панелей становится полностью чёрным, как на AMOLED-экране. Обои чата остаются прежними. Применится после перезапуска.'),
         ('MaterialGramCatMain', 'Основные'),
         ('MaterialGramFullNumbers', 'Полные числа'),
         ('MaterialGramFullNumbersSub', '1 234 вместо 1,2K'),
@@ -4718,6 +5093,114 @@ public final class MaterialGramPerformance {
     print("MaterialGram performance patch was applied.")
 
 
+def patch_materialgram_amoled() -> None:
+    """Pure black backgrounds for AMOLED screens.
+
+    Theme.getColor is wrapped: the original colour is computed as before and then
+    MaterialGramAmoled turns dark background colours into pure black (only when the
+    AMOLED switch is on).
+    """
+    theme_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "ActionBar" / "Theme.java"
+    theme = read_text(theme_path)
+    theme = replace_once(
+        theme,
+        "    public static int getColor(int key, boolean[] isDefault, boolean ignoreAnimation) {\n"
+        "        if (SharedConfig.compactMode) {\n",
+        "    public static int getColor(int key, boolean[] isDefault, boolean ignoreAnimation) {\n"
+        "        return org.telegram.ui.MaterialGramAmoled.apply(key, getColorMgOriginal(key, isDefault, ignoreAnimation));\n"
+        "    }\n"
+        "\n"
+        "    private static int getColorMgOriginal(int key, boolean[] isDefault, boolean ignoreAnimation) {\n"
+        "        if (SharedConfig.compactMode) {\n",
+        "the Theme.getColor AMOLED hook"
+    )
+    write_text(theme_path, theme)
+
+
+def patch_materialgram_jump_to_start() -> None:
+    """Adds \"Jump to the beginning\" to the three-dot menu of every chat, group and channel."""
+    chat_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "ChatActivity.java"
+    chat = read_text(chat_path)
+    chat = replace_once(
+        chat,
+        "private final static int clear_history = 15;",
+        "private final static int clear_history = 15;\n"
+        "    private final static int mg_jump_to_start = 94731;",
+        "the MaterialGram jump-to-start menu id"
+    )
+    chat = replace_once(
+        chat,
+        "R.string.ClearHistory));\n"
+        "            }\n"
+        "            boolean addedSettings = false;",
+        "R.string.ClearHistory));\n"
+        "            }\n"
+        "            headerItem.lazilyAddSubItem(mg_jump_to_start, R.drawable.msg_go_up, LocaleController.getString(R.string.MaterialGramJumpToStart));\n"
+        "            boolean addedSettings = false;",
+        "the MaterialGram jump-to-start menu item"
+    )
+    chat = replace_once(
+        chat,
+        "} else if (id == clear_history || id == delete_chat || id == auto_delete_timer) {",
+        "} else if (id == mg_jump_to_start) {\n"
+        "                    scrollToMessageId(1, 0, false, 0, true, 0);\n"
+        "                } else if (id == clear_history || id == delete_chat || id == auto_delete_timer) {",
+        "the MaterialGram jump-to-start menu action"
+    )
+    write_text(chat_path, chat)
+
+
+def patch_materialgram_stickers() -> None:
+    """Sticker size slider: scales the maximum size of stickers in the chat."""
+    cell_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "Cells" / "ChatMessageCell.java"
+    cell = read_text(cell_path)
+    cell = replace_once(
+        cell,
+        "                    int maxWidth;\n"
+        "                    if (AndroidUtilities.isTablet()) {\n"
+        "                        maxHeight = maxWidth = (int) (AndroidUtilities.getMinTabletSide() * 0.4f);\n"
+        "                    } else {\n"
+        "                        maxHeight = maxWidth = (int) (Math.min(getParentWidth(), AndroidUtilities.displaySize.y) * 0.5f);\n"
+        "                    }\n",
+        "                    int maxWidth;\n"
+        "                    final float mgStickerScale = org.telegram.ui.MaterialGramSettings.getStickerMultiplier(messageObject);\n"
+        "                    if (AndroidUtilities.isTablet()) {\n"
+        "                        maxHeight = maxWidth = (int) (AndroidUtilities.getMinTabletSide() * 0.4f * mgStickerScale);\n"
+        "                    } else {\n"
+        "                        maxHeight = maxWidth = (int) (Math.min(getParentWidth(), AndroidUtilities.displaySize.y) * 0.5f * mgStickerScale);\n"
+        "                    }\n",
+        "the MaterialGram sticker size"
+    )
+    write_text(cell_path, cell)
+
+
+def patch_materialgram_video() -> None:
+    """Double-tap seek length in the media viewer: 5, 10, 15 or 30 seconds."""
+    viewer_path = UPSTREAM / "TMessagesProj" / "src" / "main" / "java" / "org" / "telegram" / "ui" / "PhotoViewer.java"
+    viewer = read_text(viewer_path)
+    viewer = replace_once(
+        viewer,
+        "                if (x >= width / 3 * 2) {\n"
+        "                    current += 10000;\n"
+        "                } else if (x < width / 3) {\n"
+        "                    current -= 10000;\n",
+        "                if (x >= width / 3 * 2) {\n"
+        "                    current += org.telegram.ui.MaterialGramSettings.getSeekMillis();\n"
+        "                } else if (x < width / 3) {\n"
+        "                    current -= org.telegram.ui.MaterialGramSettings.getSeekMillis();\n",
+        "the MaterialGram double-tap seek step"
+    )
+    viewer = replace_once(
+        viewer,
+        "                        videoForwardDrawable.setLeftSide(x < width / 3);\n"
+        "                        videoForwardDrawable.addTime(10000);\n",
+        "                        videoForwardDrawable.setLeftSide(x < width / 3);\n"
+        "                        videoForwardDrawable.addTime(org.telegram.ui.MaterialGramSettings.getSeekMillis());\n",
+        "the MaterialGram double-tap seek animation"
+    )
+    write_text(viewer_path, viewer)
+
+
 def main() -> None:
     if not UPSTREAM.is_dir():
         fail("Telegram submodule is not checked out. Use actions/checkout with submodules: recursive.")
@@ -4867,6 +5350,10 @@ def main() -> None:
     patch_materialgram_ghost()
     patch_materialgram_extras()
     patch_materialgram_performance()
+    patch_materialgram_amoled()
+    patch_materialgram_jump_to_start()
+    patch_materialgram_stickers()
+    patch_materialgram_video()
 
     print("MaterialGram branding and package ID applied.")
     print("Telegram API credentials injected into the temporary build checkout (values hidden).")
